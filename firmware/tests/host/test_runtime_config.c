@@ -69,23 +69,23 @@ static void test_v6_round_trip_and_ranges(void) {
     CHECK(sizeof(wire) == 35U);
     CHECK(wire[0] == 7U);
     CHECK(wire[1] == 0x34U && wire[2] == 0x12U);
-    CHECK(read_u16(wire, 28) == 1000U);
+    CHECK(read_u16(wire, 28) == 200U);
     CHECK(read_u16(wire, 30) == 100U);
     CHECK(read_u16(wire, 32) == 2220U);
 
     runtime_config_result_t result;
-    write_u16(wire, 28, 1000U);
+    write_u16(wire, 28, 200U);
     write_u16(wire, 30, 1200U);
     write_u16(wire, 32, 3000U);
     runtime_config_apply_wire(wire, sizeof(wire), &result);
     CHECK(result.status == CONFIG_STATUS_OK);
     runtime_config_t config;
     runtime_config_get(&config);
-    CHECK(config.charging_blink_interval_ms == 1000U);
+    CHECK(config.charging_blink_interval_ms == 200U);
     CHECK(config.wheel_min_speed_deci_kmh == 1200U);
     CHECK(config.wheel_circumference_mm == 3000U);
 
-    write_u16(wire, 28, 999U);
+    write_u16(wire, 28, 199U);
     runtime_config_apply_wire(wire, sizeof(wire), &result);
     CHECK(result.status == CONFIG_STATUS_RANGE);
     CHECK(result.field == CONFIG_FIELD_CHARGING_BLINK_INTERVAL);
