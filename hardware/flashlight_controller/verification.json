@@ -1,7 +1,7 @@
 {
   "boot_reset_pitch_mm": 13.0,
-  "vias": 110,
-  "copper_pads": 160,
+  "vias": 115,
+  "copper_pads": 187,
   "minimum_via_pad_gap_mm": 0.15,
   "mounting_holes_mm": {
     "H1": [
@@ -26,8 +26,8 @@
     31.0
   ],
   "board_size_mm": [
-    42.0,
-    56.0
+    43.0,
+    56.5
   ],
   "module_fully_supported_by_board": true,
   "failures": []

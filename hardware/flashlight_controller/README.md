@@ -1,5 +1,10 @@
 # Flashlight controller — revision 1.1
 
+Текущая [аппаратная карта GPIO](GPIO_LAYOUT.md) учитывает Q6 и R26–R28.
+[Отчёт по VBAT ADC](VBAT_ADC.md) описывает независимое измерение до шунта.
+Распиновки и производственные файлы предыдущих ревизий относятся к историческим
+версиям платы.
+
 Рабочий проект: `flashlight.kicad_pro`, схема `flashlight.kicad_sch`, плата
 `flashlight.kicad_pcb`. Исходная версия сохранена в
 `revision_backup_20260924.zip`. Монтаж снизу, питание 2S 6–8,4 В,

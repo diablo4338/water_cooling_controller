@@ -28,31 +28,44 @@ R8,100k 1%,Flashlight:R_0805_2012Metric,"Reference 100k; practical design ceilin
 U3,TPS7A02-3.3,Flashlight:SOT-23-5,Reference power U2; TPS7A0233PDBVR; IN1 GND2 EN3 NC4 OUT5; rated 200mA
 C10,1u 10V X7R,Flashlight:C_0805_2012Metric,Reference power C6; local LDO input bypass
 C11,4.7u 10V X7R,Flashlight:C_0805_2012Metric,Reference power C5; local LDO output bypass
-U1,ESP32-C3-WROOM-02-N4,Flashlight:ESP32-C3-WROOM-02,"GPIO0 ADC1_CH0, GPIO1 switched NTC excitation; antenna above FR4; all-layer copper keepout"
+U1,ESP32-C3-WROOM-02-N4,Flashlight:ESP32-C3-WROOM-02,"GPIO0 NTC ADC1_CH0, GPIO1 VBAT_ADC_EN, GPIO2 LOW enables NTC, GPIO4 VBAT_ADC ADC1_CH4, GPIO5 SDA, GPIO6 SCL, GPIO8 LOW enables LED, GPIO18 dry contact, GPIO19 NC"
 C12,10u 10V X7R,Flashlight:C_0805_2012Metric,
 C13,100n,Flashlight:C_0805_2012Metric,
 R9,10k,Flashlight:R_0805_2012Metric,
 C14,1u,Flashlight:C_0805_2012Metric,
 R10,10k,Flashlight:R_0805_2012Metric,
-R11,10k,Flashlight:R_0805_2012Metric,
-R12,10k,Flashlight:R_0805_2012Metric,
+R11,10k,Flashlight:R_0805_2012Metric,"GPIO8 LED and boot strap pull-up to 3V3"
+R12,10k,Flashlight:R_0805_2012Metric,"GPIO2 boot strap and Q6 gate-to-source pull-up to 3V3"
 R13,4.7k,Flashlight:R_0805_2012Metric,
-R14,4.7k,Flashlight:R_0805_2012Metric,
+R14,4.7k,Flashlight:R_0805_2012Metric,"GPIO6 SCL pull-up to 3V3"
 SW1,BOOT,Flashlight:Reference_Button,Reference esp button footprint
 SW2,USER / GPIO3,Flashlight:Reference_Button,Reference esp button footprint
-R15,10k,Flashlight:R_0805_2012Metric,
+R15,100k,Flashlight:R_0805_2012Metric,"USER_KEY pull-up to 3V3; C15 100 nF retained"
 C15,100n,Flashlight:C_0805_2012Metric,
 D3,LED GREEN,Flashlight:LED_0805_2012Metric,
-R16,1k,Flashlight:R_0805_2012Metric,
-J3,NTC SENSOR,Flashlight:SensorPads_2,"External NTC to ground; provisional 10k/B3950, confirm actual sensor"
-R17,12.4k 1%,Flashlight:R_0805_2012Metric,Provisional NTC10k B3950 0..100C; GPIO1 high during sampling only; settle 15ms
+R16,1k,Flashlight:R_0805_2012Metric,"Status LED anode series resistor from 3V3; GPIO8 sinks cathode current"
+J3,NTC SENSOR,Flashlight:SensorPads_2,"External NTC to ground; 10k at 25 C, B3625 K"
+R17,37.4k 0.1%,Flashlight:R_0805_2012Metric,"Upper NTC divider arm; 25 ppm/C; Yageo RT0805BRD0737K4L or equivalent; switched by Q6"
 R18,1k,Flashlight:R_0805_2012Metric,
+R29,17.4k 0.1%,Flashlight:R_0805_2012Metric,"TEMP_RAW to GND in parallel with J3; 25 ppm/C; Yageo RT0805BRD0717K4L or equivalent"
 C16,100n,Flashlight:C_0805_2012Metric,
-J4,UART 3V3 LOGIC,Flashlight:UART_Pads_3,"Only GND, MCU TX and MCU RX; 3.3V logic; power board from pack; use BOOT and RESET buttons for download mode"
-J5,GYRO SIGNAL / GND,Flashlight:GyroPads_2,"GPIO7 input (module pad6), 3.3V logic; contact to GND requires firmware pull-up"
-BZ1,AI-1223-TWT-3V-2-R,Flashlight:Buzzer_12x9.5RM7.6,"Active magnetic 3V indicator; 2..4V; <=30mA at 3V; diameter12, pitch7.6; GPIO18 high=ON"
+J4,UART 3V3 LOGIC,Flashlight:PinHeader_1x03_P2.54mm_Horizontal,"Male right-angle THT 1x3, 2.54 mm pitch; connector fully inside PCB outline; pins face toward lower PCB; 1 GND, 2 MCU TX, 3 MCU RX; 3.3V logic"
+J5,GYRO SIGNAL / GND,Flashlight:GyroPads_2,"Dry contact to GND; GPIO18 (module pad 13) through R27; R26 external pull-up"
+BZ1,AI-1223-TWT-3V-2-R,Flashlight:Buzzer_12x9.5RM7.6,"Active magnetic 3V indicator; 2..4V; <=30mA at 3V; diameter 12 mm, pitch 7.6 mm; GPIO7 high=ON"
 Q3,NXV40UNR,Flashlight:SOT-23,NXV40UNR G1 S2 D3; low-side buzzer driver
 R19,100R,Flashlight:R_0805_2012Metric,Series gate resistor; not a pull resistor
 R20,100k,Flashlight:R_0805_2012Metric,Gate-source pull-down; default OFF
 D4,1N4148WS-HG3_A-08,Flashlight:D_SOD-323,"Clamp diode, cathode to 3V3, anode to buzzer minus"
 SW3,RESET,Flashlight:Reference_Button,Momentary reset: EN to GND; R9=10k pull-up to3V3 and C14=1u RC retained
+Q4,MMFTP3334K,Flashlight:SOT-23,"Diotec; high-side divider switch; G1/S2/D3; source at PACK_PLUS before shunt R1"
+Q5,NXV40UNR,Flashlight:SOT-23,"Nexperia; pulls Q4 gate low; G1/S2/D3"
+R21,68k 0.1%,Flashlight:R_0805_2012Metric,"Upper divider arm, thin film; Yageo RT0805BRD0768KL"
+R22,10k 0.1%,Flashlight:R_0805_2012Metric,"Lower divider arm, thin film; Yageo RT0805BRD0710KL"
+R23,10k,Flashlight:R_0805_2012Metric,Q4 gate-to-source pull-up
+R24,100k,Flashlight:R_0805_2012Metric,Q5 gate-to-source pull-down
+R25,1k,Flashlight:R_0805_2012Metric,VBAT_ADC_EN series gate resistor
+C17,100n X7R,Flashlight:C_0805_2012Metric,"ADC charge reservoir; 100 nF X7R 16 V or higher"
+Q6,MMFTP3334K,Flashlight:SOT-23,"Diotec; high-side NTC excitation, GPIO2 active low; G1/S2/D3"
+R26,100k,Flashlight:R_0805_2012Metric,GYRO_SIGNAL pull-up to 3V3
+R27,4.7k,Flashlight:R_0805_2012Metric,Series resistor between GPIO18 and J5 signal
+R28,4.7k,Flashlight:R_0805_2012Metric,Series resistor between USER_KEY and SW2

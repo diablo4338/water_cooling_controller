@@ -20,6 +20,7 @@ release/
 *.map
 *.zip
 *.sha256
+*.lck
 
 firmware/build/
 firmware/build-tests/
