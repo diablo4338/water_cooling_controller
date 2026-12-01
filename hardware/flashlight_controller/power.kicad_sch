@@ -4998,7 +4998,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "100k 1%"
+		(property "Value" "71k5 1%"
 			(at 229.87 95.25 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5952,7 +5952,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "523k 1%"
+		(property "Value" "330k 1%"
 			(at 229.87 76.2 0)
 			(show_name no)
 			(do_not_autoplace no)

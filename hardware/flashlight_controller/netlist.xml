@@ -2,7 +2,7 @@
 <export version="E">
   <design>
     <source>C:\Users\Sergei\Projects\water_cooling_controller\hardware\flashlight_controller\flashlight.kicad_sch</source>
-    <date>2026-11-16T11:49:02</date>
+    <date>2026-12-01T16:01:47</date>
     <tool>Eeschema 10.0.5</tool>
     <sheet number="1" name="/" tstamps="/">
       <title_block>
@@ -275,7 +275,7 @@
       </units>
     </comp>
     <comp ref="R2">
-      <value>61.9k</value>
+      <value>100k</value>
       <footprint>Flashlight:R_0805_2012Metric</footprint>
       <fields>
         <field name="Footprint">Flashlight:R_0805_2012Metric</field>
@@ -693,7 +693,7 @@
       </units>
     </comp>
     <comp ref="R7">
-      <value>523k 1%</value>
+      <value>330k 1%</value>
       <footprint>Flashlight:R_0805_2012Metric</footprint>
       <fields>
         <field name="Footprint">Flashlight:R_0805_2012Metric</field>
@@ -717,7 +717,7 @@
       </units>
     </comp>
     <comp ref="R8">
-      <value>100k 1%</value>
+      <value>71k5 1%</value>
       <footprint>Flashlight:R_0805_2012Metric</footprint>
       <fields>
         <field name="Footprint">Flashlight:R_0805_2012Metric</field>
@@ -942,6 +942,30 @@
         </unit>
       </units>
     </comp>
+    <comp ref="C17">
+      <value>100n X7R</value>
+      <footprint>Flashlight:C_0805_2012Metric</footprint>
+      <fields>
+        <field name="Footprint">Flashlight:C_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="C" description="Unpolarized capacitor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="cap capacitor"/>
+      <property name="ki_fp_filters" value="C_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>ff1edb56-0f48-5ef8-90fe-7beddb184e73</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
     <comp ref="D3">
       <value>LED GREEN</value>
       <footprint>Flashlight:LED_0805_2012Metric</footprint>
@@ -1016,9 +1040,9 @@
     </comp>
     <comp ref="J4">
       <value>UART 3V3 LOGIC</value>
-      <footprint>Flashlight:UART_Pads_3</footprint>
+      <footprint>Flashlight:PinHeader_1x03_P2.54mm_Horizontal</footprint>
       <fields>
-        <field name="Footprint">Flashlight:UART_Pads_3</field>
+        <field name="Footprint">Flashlight:PinHeader_1x03_P2.54mm_Horizontal</field>
         <field name="Datasheet"/>
         <field name="Description"/>
       </fields>
@@ -1079,6 +1103,84 @@
       <property name="ki_fp_filters" value="SOT?23*"/>
       <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
       <tstamps>cf836c14-ce94-5d24-8749-8c8f29daa443</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="3"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="Q4">
+      <value>MMFTP3334K</value>
+      <footprint>Flashlight:SOT-23</footprint>
+      <datasheet>https://diotec.com/files/diotec/productfiles/datasheet/mmftp3334k.pdf</datasheet>
+      <fields>
+        <field name="Footprint">Flashlight:SOT-23</field>
+        <field name="Datasheet">https://diotec.com/files/diotec/productfiles/datasheet/mmftp3334k.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Transistor_FET" part="AO3401A" description="-4.0A Id, -30V Vds, P-Channel MOSFET, SOT-23"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="P-Channel MOSFET"/>
+      <property name="ki_fp_filters" value="SOT?23*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>921cf5a5-8626-5fb9-a52f-f595c5e00c7d</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="3"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="Q5">
+      <value>NXV40UNR</value>
+      <footprint>Flashlight:SOT-23</footprint>
+      <datasheet>https://assets.nexperia.com/documents/data-sheet/NXV40UN.pdf</datasheet>
+      <fields>
+        <field name="Footprint">Flashlight:SOT-23</field>
+        <field name="Datasheet">https://assets.nexperia.com/documents/data-sheet/NXV40UN.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Transistor_FET" part="2N7002" description="0.115A Id, 60V Vds, N-Channel MOSFET, SOT-23"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="N-Channel Switching MOSFET"/>
+      <property name="ki_fp_filters" value="SOT?23*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>dfad789d-1497-5eff-bb8f-0428c171f727</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="3"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="Q6">
+      <value>MMFTP3334K</value>
+      <footprint>Flashlight:SOT-23</footprint>
+      <datasheet>https://diotec.com/files/diotec/productfiles/datasheet/mmftp3334k.pdf</datasheet>
+      <fields>
+        <field name="Footprint">Flashlight:SOT-23</field>
+        <field name="Datasheet">https://diotec.com/files/diotec/productfiles/datasheet/mmftp3334k.pdf</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Transistor_FET" part="AO3401A" description="-4.0A Id, -30V Vds, P-Channel MOSFET, SOT-23"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="P-Channel MOSFET"/>
+      <property name="ki_fp_filters" value="SOT?23*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>5a660af2-cd34-532c-9dc5-9ef34f6e1100</tstamps>
       <units>
         <unit name="A">
           <pins>
@@ -1234,7 +1336,7 @@
       </units>
     </comp>
     <comp ref="R15">
-      <value>10k</value>
+      <value>100k</value>
       <footprint>Flashlight:R_0805_2012Metric</footprint>
       <fields>
         <field name="Footprint">Flashlight:R_0805_2012Metric</field>
@@ -1368,6 +1470,200 @@
       <property name="ki_fp_filters" value="R_*"/>
       <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
       <tstamps>a6b52dae-02f7-5901-90e5-68118c3144cd</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R21">
+      <value>68k 0.1%</value>
+      <footprint>Flashlight:R_0805_2012Metric</footprint>
+      <datasheet>https://yageogroup.com/content/datasheet/asset/file/PYU-RT_1-TO-0-01_ROHS_L</datasheet>
+      <fields>
+        <field name="Footprint">Flashlight:R_0805_2012Metric</field>
+        <field name="Datasheet">https://yageogroup.com/content/datasheet/asset/file/PYU-RT_1-TO-0-01_ROHS_L</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>f67f1032-aabf-5c64-9096-bc39955889a9</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R22">
+      <value>10k 0.1%</value>
+      <footprint>Flashlight:R_0805_2012Metric</footprint>
+      <datasheet>https://yageogroup.com/content/datasheet/asset/file/PYU-RT_1-TO-0-01_ROHS_L</datasheet>
+      <fields>
+        <field name="Footprint">Flashlight:R_0805_2012Metric</field>
+        <field name="Datasheet">https://yageogroup.com/content/datasheet/asset/file/PYU-RT_1-TO-0-01_ROHS_L</field>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>a5ae52bf-cdc6-59f7-9346-75da96aaeb87</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R23">
+      <value>10k</value>
+      <footprint>Flashlight:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Footprint">Flashlight:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>4bcf80da-8244-56cf-a07c-9db2e577de33</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R24">
+      <value>100k</value>
+      <footprint>Flashlight:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Footprint">Flashlight:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>16b146fe-a5e3-5686-9103-1aab45cf39b0</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R25">
+      <value>1k</value>
+      <footprint>Flashlight:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Footprint">Flashlight:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>73e11550-47ae-553b-b841-fde86f5b844b</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R26">
+      <value>100k</value>
+      <footprint>Flashlight:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Footprint">Flashlight:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>3f0152db-0c2f-59db-ac4b-6d64b4c87ed8</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R27">
+      <value>4.7k</value>
+      <footprint>Flashlight:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Footprint">Flashlight:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>f078b74f-5830-55e2-90c5-9122b008ff18</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R28">
+      <value>4.7k</value>
+      <footprint>Flashlight:R_0805_2012Metric</footprint>
+      <fields>
+        <field name="Footprint">Flashlight:R_0805_2012Metric</field>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="Device" part="R" description="Resistor"/>
+      <property name="Sheetname" value="ESP32 and interfaces"/>
+      <property name="Sheetfile" value="controller.kicad_sch"/>
+      <property name="ki_keywords" value="R res resistor"/>
+      <property name="ki_fp_filters" value="R_*"/>
+      <sheetpath names="/ESP32 and interfaces/" tstamps="/b6ce18d1-d1a0-5763-b3cb-c98d6ff60b59/"/>
+      <tstamps>30eb6f4b-663b-5242-917c-e097b3616f53</tstamps>
       <units>
         <unit name="A">
           <pins>
@@ -1866,12 +2162,15 @@
       <node ref="C13" pin="1" pintype="passive"/>
       <node ref="C3" pin="1" pintype="passive"/>
       <node ref="D4" pin="1" pinfunction="K_1" pintype="passive"/>
+      <node ref="Q6" pin="2" pinfunction="S_2" pintype="passive"/>
       <node ref="R10" pin="1" pintype="passive"/>
       <node ref="R11" pin="1" pintype="passive"/>
       <node ref="R12" pin="1" pintype="passive"/>
       <node ref="R13" pin="1" pintype="passive"/>
       <node ref="R14" pin="1" pintype="passive"/>
       <node ref="R15" pin="1" pintype="passive"/>
+      <node ref="R16" pin="1" pintype="passive"/>
+      <node ref="R26" pin="1" pintype="passive"/>
       <node ref="R9" pin="1" pintype="passive"/>
       <node ref="U1" pin="1" pinfunction="3V3_1" pintype="power_in"/>
       <node ref="U3" pin="5" pinfunction="OUT_5" pintype="power_out"/>
@@ -1899,7 +2198,7 @@
     </net>
     <net code="5" name="BUZZER_EN" class="Default">
       <node ref="R19" pin="1" pintype="passive"/>
-      <node ref="U1" pin="13" pinfunction="IO18_13" pintype="bidirectional"/>
+      <node ref="U1" pin="6" pinfunction="IO7_6" pintype="bidirectional"/>
     </net>
     <net code="6" name="BUZZER_GATE" class="Default">
       <node ref="Q3" pin="1" pinfunction="G_1" pintype="input"/>
@@ -1935,6 +2234,7 @@
       <node ref="C14" pin="2" pintype="passive"/>
       <node ref="C15" pin="2" pintype="passive"/>
       <node ref="C16" pin="2" pintype="passive"/>
+      <node ref="C17" pin="2" pintype="passive"/>
       <node ref="C3" pin="2" pintype="passive"/>
       <node ref="C4" pin="2" pintype="passive"/>
       <node ref="C5" pin="2" pintype="passive"/>
@@ -1942,7 +2242,6 @@
       <node ref="C8" pin="2" pintype="passive"/>
       <node ref="C9" pin="2" pintype="passive"/>
       <node ref="D1" pin="2" pinfunction="A_2" pintype="passive"/>
-      <node ref="D3" pin="1" pinfunction="K_1" pintype="passive"/>
       <node ref="J1" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
       <node ref="J2" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
       <node ref="J3" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
@@ -1950,7 +2249,10 @@
       <node ref="J5" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
       <node ref="Q2" pin="2" pinfunction="S_2" pintype="passive"/>
       <node ref="Q3" pin="2" pinfunction="S_2" pintype="passive"/>
+      <node ref="Q5" pin="2" pinfunction="S_2" pintype="passive"/>
       <node ref="R20" pin="2" pintype="passive"/>
+      <node ref="R22" pin="2" pintype="passive"/>
+      <node ref="R24" pin="2" pintype="passive"/>
       <node ref="R4" pin="2" pintype="passive"/>
       <node ref="R8" pin="2" pintype="passive"/>
       <node ref="SW1" pin="2" pinfunction="2_2" pintype="passive"/>
@@ -1964,73 +2266,91 @@
       <node ref="U4" pin="2" pinfunction="A0_2" pintype="input"/>
       <node ref="U4" pin="7" pinfunction="GND_7" pintype="power_in"/>
     </net>
-    <net code="12" name="GYRO_SIGNAL" class="Default">
+    <net code="12" name="GYRO_CONTACT" class="Default">
       <node ref="J5" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
-      <node ref="U1" pin="6" pinfunction="IO7_6" pintype="bidirectional"/>
+      <node ref="R27" pin="2" pintype="passive"/>
     </net>
-    <net code="13" name="LAMP_PLUS" class="Default">
+    <net code="13" name="GYRO_SIGNAL" class="Default">
+      <node ref="R26" pin="2" pintype="passive"/>
+      <node ref="R27" pin="1" pintype="passive"/>
+      <node ref="U1" pin="13" pinfunction="IO18_13" pintype="bidirectional"/>
+    </net>
+    <net code="14" name="LAMP_PLUS" class="Default">
       <node ref="J2" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
       <node ref="Q1" pin="3" pinfunction="D_3" pintype="passive"/>
     </net>
-    <net code="14" name="LED_A" class="Default">
+    <net code="15" name="LED_A" class="Default">
       <node ref="D3" pin="2" pinfunction="A_2" pintype="passive"/>
       <node ref="R16" pin="2" pintype="passive"/>
     </net>
-    <net code="15" name="LED_GPIO" class="Default">
-      <node ref="R16" pin="1" pintype="passive"/>
-      <node ref="U1" pin="5" pinfunction="IO6_5" pintype="bidirectional"/>
+    <net code="16" name="LED_GPIO" class="Default">
+      <node ref="D3" pin="1" pinfunction="K_1" pintype="passive"/>
+      <node ref="R11" pin="2" pintype="passive"/>
+      <node ref="U1" pin="7" pinfunction="IO8_7" pintype="bidirectional"/>
     </net>
-    <net code="16" name="LOAD_EN" class="Default">
+    <net code="17" name="LOAD_EN" class="Default">
       <node ref="Q2" pin="1" pinfunction="G_1" pintype="input"/>
       <node ref="R4" pin="1" pintype="passive"/>
       <node ref="U1" pin="10" pinfunction="IO10_10" pintype="bidirectional"/>
     </net>
-    <net code="17" name="LOAD_GATE" class="Default">
+    <net code="18" name="LOAD_GATE" class="Default">
       <node ref="Q1" pin="1" pinfunction="G_1" pintype="input"/>
       <node ref="R2" pin="2" pintype="passive"/>
       <node ref="R3" pin="1" pintype="passive"/>
     </net>
-    <net code="18" name="PACK_PLUS" class="Default">
+    <net code="19" name="NTC_SUPPLY" class="Default">
+      <node ref="Q6" pin="3" pinfunction="D_3" pintype="passive"/>
+      <node ref="R17" pin="1" pintype="passive"/>
+    </net>
+    <net code="20" name="Net-(Q4-D)" class="Default">
+      <node ref="Q4" pin="3" pinfunction="D_3" pintype="passive"/>
+      <node ref="R21" pin="1" pintype="passive"/>
+    </net>
+    <net code="21" name="Net-(Q4-G)" class="Default">
+      <node ref="Q4" pin="1" pinfunction="G_1" pintype="input"/>
+      <node ref="Q5" pin="3" pinfunction="D_3" pintype="passive"/>
+      <node ref="R23" pin="2" pintype="passive"/>
+    </net>
+    <net code="22" name="Net-(Q5-G)" class="Default">
+      <node ref="Q5" pin="1" pinfunction="G_1" pintype="input"/>
+      <node ref="R24" pin="1" pintype="passive"/>
+      <node ref="R25" pin="2" pintype="passive"/>
+    </net>
+    <net code="23" name="PACK_PLUS" class="Default">
       <node ref="J1" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
+      <node ref="Q4" pin="2" pinfunction="S_2" pintype="passive"/>
       <node ref="R1" pin="1" pintype="passive"/>
+      <node ref="R23" pin="1" pintype="passive"/>
       <node ref="R5" pin="1" pintype="passive"/>
       <node ref="U4" pin="8" pinfunction="Vbus_8" pintype="input"/>
     </net>
-    <net code="19" name="SCL" class="Default">
+    <net code="24" name="SCL" class="Default">
       <node ref="R14" pin="2" pintype="passive"/>
-      <node ref="U1" pin="4" pinfunction="IO5_4" pintype="bidirectional"/>
+      <node ref="U1" pin="5" pinfunction="IO6_5" pintype="bidirectional"/>
       <node ref="U4" pin="5" pinfunction="SCL_5" pintype="input"/>
     </net>
-    <net code="20" name="SDA" class="Default">
+    <net code="25" name="SDA" class="Default">
       <node ref="R13" pin="2" pintype="passive"/>
-      <node ref="U1" pin="3" pinfunction="IO4_3" pintype="bidirectional"/>
+      <node ref="U1" pin="4" pinfunction="IO5_4" pintype="bidirectional"/>
       <node ref="U4" pin="4" pinfunction="SDA_4" pintype="bidirectional"/>
     </net>
-    <net code="21" name="SENSE_MINUS" class="Default">
+    <net code="26" name="SENSE_MINUS" class="Default">
       <node ref="C2" pin="2" pintype="passive"/>
       <node ref="R6" pin="2" pintype="passive"/>
       <node ref="U4" pin="9" pinfunction="Vin-_9" pintype="input"/>
     </net>
-    <net code="22" name="SENSE_PLUS" class="Default">
+    <net code="27" name="SENSE_PLUS" class="Default">
       <node ref="C2" pin="1" pintype="passive"/>
       <node ref="R5" pin="2" pintype="passive"/>
       <node ref="U4" pin="10" pinfunction="Vin+_10" pintype="input"/>
     </net>
-    <net code="23" name="STRAP2" class="Default">
-      <node ref="R12" pin="2" pintype="passive"/>
-      <node ref="U1" pin="16" pinfunction="IO2_16" pintype="bidirectional"/>
-    </net>
-    <net code="24" name="STRAP8" class="Default">
-      <node ref="R11" pin="2" pintype="passive"/>
-      <node ref="U1" pin="7" pinfunction="IO8_7" pintype="bidirectional"/>
-    </net>
-    <net code="25" name="SW" class="Default">
+    <net code="28" name="SW" class="Default">
       <node ref="C7" pin="2" pintype="passive"/>
       <node ref="D1" pin="1" pinfunction="K_1" pintype="passive"/>
       <node ref="L1" pin="1" pinfunction="1_1" pintype="passive"/>
       <node ref="U2" pin="6" pinfunction="SW_6" pintype="output"/>
     </net>
-    <net code="26" name="SYS_PLUS" class="Default">
+    <net code="29" name="SYS_PLUS" class="Default">
       <node ref="C1" pin="1" pintype="passive"/>
       <node ref="C4" pin="1" pintype="passive"/>
       <node ref="C5" pin="1" pintype="passive"/>
@@ -2042,41 +2362,56 @@
       <node ref="U2" pin="4" pinfunction="EN_4" pintype="input"/>
       <node ref="U2" pin="5" pinfunction="V_{IN}_5" pintype="power_in"/>
     </net>
-    <net code="27" name="TEMP_ADC" class="Default">
+    <net code="30" name="TEMP_ADC" class="Default">
       <node ref="C16" pin="1" pintype="passive"/>
       <node ref="R18" pin="2" pintype="passive"/>
       <node ref="U1" pin="18" pinfunction="IO0_18" pintype="bidirectional"/>
     </net>
-    <net code="28" name="TEMP_EXCITE" class="Default">
-      <node ref="R17" pin="1" pintype="passive"/>
-      <node ref="U1" pin="17" pinfunction="IO1_17" pintype="bidirectional"/>
+    <net code="31" name="TEMP_EXCITE" class="Default">
+      <node ref="Q6" pin="1" pinfunction="G_1" pintype="input"/>
+      <node ref="R12" pin="2" pintype="passive"/>
+      <node ref="U1" pin="16" pinfunction="IO2_16" pintype="bidirectional"/>
     </net>
-    <net code="29" name="TEMP_RAW" class="Default">
+    <net code="32" name="TEMP_RAW" class="Default">
       <node ref="J3" pin="1" pinfunction="Pin_1_1" pintype="passive"/>
       <node ref="R17" pin="2" pintype="passive"/>
       <node ref="R18" pin="1" pintype="passive"/>
     </net>
-    <net code="30" name="UART_RX" class="Default">
+    <net code="33" name="UART_RX" class="Default">
       <node ref="J4" pin="3" pinfunction="Pin_3_3" pintype="passive"/>
       <node ref="U1" pin="11" pinfunction="IO20/RXD_11" pintype="bidirectional"/>
     </net>
-    <net code="31" name="UART_TX" class="Default">
+    <net code="34" name="UART_TX" class="Default">
       <node ref="J4" pin="2" pinfunction="Pin_2_2" pintype="passive"/>
       <node ref="U1" pin="12" pinfunction="IO21/TXD_12" pintype="bidirectional"/>
     </net>
-    <net code="32" name="USER_KEY" class="Default">
+    <net code="35" name="USER_CONTACT" class="Default">
+      <node ref="R28" pin="1" pintype="passive"/>
+      <node ref="SW2" pin="1" pinfunction="1_1" pintype="passive"/>
+    </net>
+    <net code="36" name="USER_KEY" class="Default">
       <node ref="C15" pin="1" pintype="passive"/>
       <node ref="R15" pin="2" pintype="passive"/>
-      <node ref="SW2" pin="1" pinfunction="1_1" pintype="passive"/>
+      <node ref="R28" pin="2" pintype="passive"/>
       <node ref="U1" pin="15" pinfunction="IO3_15" pintype="bidirectional"/>
     </net>
-    <net code="33" name="unconnected-(U1-IO19-Pad14)" class="Default">
+    <net code="37" name="VBAT_ADC" class="Default">
+      <node ref="C17" pin="1" pintype="passive"/>
+      <node ref="R21" pin="2" pintype="passive"/>
+      <node ref="R22" pin="1" pintype="passive"/>
+      <node ref="U1" pin="3" pinfunction="IO4_3" pintype="bidirectional"/>
+    </net>
+    <net code="38" name="VBAT_ADC_EN" class="Default">
+      <node ref="R25" pin="1" pintype="passive"/>
+      <node ref="U1" pin="17" pinfunction="IO1_17" pintype="bidirectional"/>
+    </net>
+    <net code="39" name="unconnected-(U1-IO19-Pad14)" class="Default">
       <node ref="U1" pin="14" pinfunction="IO19_14" pintype="bidirectional+no_connect"/>
     </net>
-    <net code="34" name="unconnected-(U3-NC-Pad4)" class="Default">
+    <net code="40" name="unconnected-(U3-NC-Pad4)" class="Default">
       <node ref="U3" pin="4" pinfunction="NC_4" pintype="no_connect"/>
     </net>
-    <net code="35" name="unconnected-(U4-~{Alert}-Pad3)" class="Default">
+    <net code="41" name="unconnected-(U4-~{Alert}-Pad3)" class="Default">
       <node ref="U4" pin="3" pinfunction="~{Alert}_3" pintype="open_collector+no_connect"/>
     </net>
   </nets>

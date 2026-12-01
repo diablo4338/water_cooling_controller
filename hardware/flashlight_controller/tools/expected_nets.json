@@ -135,21 +135,21 @@
   "U1": {
     "1": "3V3",
     "2": "ESP_EN",
-    "3": "SDA",
-    "4": "SCL",
-    "5": "LED_GPIO",
-    "6": "GYRO_SIGNAL",
-    "7": "STRAP8",
+    "3": "VBAT_ADC",
+    "4": "SDA",
+    "5": "SCL",
+    "6": "BUZZER_EN",
+    "7": "LED_GPIO",
     "8": "BOOT",
     "9": "GND",
     "10": "LOAD_EN",
     "11": "UART_RX",
     "12": "UART_TX",
-    "13": "BUZZER_EN",
+    "13": "GYRO_SIGNAL",
     "14": null,
     "15": "USER_KEY",
-    "16": "STRAP2",
-    "17": "TEMP_EXCITE",
+    "16": "TEMP_EXCITE",
+    "17": "VBAT_ADC_EN",
     "18": "TEMP_ADC",
     "19": "GND"
   },
@@ -175,11 +175,11 @@
   },
   "R11": {
     "1": "3V3",
-    "2": "STRAP8"
+    "2": "LED_GPIO"
   },
   "R12": {
     "1": "3V3",
-    "2": "STRAP2"
+    "2": "TEMP_EXCITE"
   },
   "R13": {
     "1": "3V3",
@@ -194,7 +194,7 @@
     "2": "GND"
   },
   "SW2": {
-    "1": "USER_KEY",
+    "1": "USER_CONTACT",
     "2": "GND"
   },
   "R15": {
@@ -206,11 +206,11 @@
     "2": "GND"
   },
   "D3": {
-    "1": "GND",
+    "1": "LED_GPIO",
     "2": "LED_A"
   },
   "R16": {
-    "1": "LED_GPIO",
+    "1": "3V3",
     "2": "LED_A"
   },
   "J3": {
@@ -218,7 +218,7 @@
     "2": "GND"
   },
   "R17": {
-    "1": "TEMP_EXCITE",
+    "1": "NTC_SUPPLY",
     "2": "TEMP_RAW"
   },
   "R18": {
@@ -235,7 +235,7 @@
     "3": "UART_RX"
   },
   "J5": {
-    "1": "GYRO_SIGNAL",
+    "1": "GYRO_CONTACT",
     "2": "GND"
   },
   "BZ1": {
@@ -262,5 +262,56 @@
   "SW3": {
     "1": "ESP_EN",
     "2": "GND"
+  },
+  "Q4": {
+    "1": "Net-(Q4-G)",
+    "2": "PACK_PLUS",
+    "3": "Net-(Q4-D)"
+  },
+  "Q5": {
+    "1": "Net-(Q5-G)",
+    "2": "GND",
+    "3": "Net-(Q4-G)"
+  },
+  "R21": {
+    "1": "Net-(Q4-D)",
+    "2": "VBAT_ADC"
+  },
+  "R22": {
+    "1": "VBAT_ADC",
+    "2": "GND"
+  },
+  "R23": {
+    "1": "PACK_PLUS",
+    "2": "Net-(Q4-G)"
+  },
+  "R24": {
+    "1": "Net-(Q5-G)",
+    "2": "GND"
+  },
+  "R25": {
+    "1": "VBAT_ADC_EN",
+    "2": "Net-(Q5-G)"
+  },
+  "C17": {
+    "1": "VBAT_ADC",
+    "2": "GND"
+  },
+  "Q6": {
+    "1": "TEMP_EXCITE",
+    "2": "3V3",
+    "3": "NTC_SUPPLY"
+  },
+  "R26": {
+    "1": "3V3",
+    "2": "GYRO_SIGNAL"
+  },
+  "R27": {
+    "1": "GYRO_SIGNAL",
+    "2": "GYRO_CONTACT"
+  },
+  "R28": {
+    "1": "USER_CONTACT",
+    "2": "USER_KEY"
   }
 }
