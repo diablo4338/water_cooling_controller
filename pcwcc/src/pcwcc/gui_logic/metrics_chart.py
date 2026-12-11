@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt
 from PySide6.QtGui import QFontMetrics, QIcon, QPainter, QPaintEvent, QPen, QPixmap, QResizeEvent
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
@@ -54,6 +54,7 @@ class MetricsHistoryChart(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._settings = QSettings("PCWCC", "Desktop", self)
         self._points: deque[MetricsChartPoint] = deque()
         self._last_nonzero: dict[str, float] = {}
         self._latest_sample: MetricsChartPoint | None = None
@@ -77,10 +78,11 @@ class MetricsHistoryChart(QWidget):
             button.setAccessibleName(f"Show {series.name} on chart")
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             button.setCheckable(True)
-            button.setChecked(True)
+            visible = self._settings.value(f"metrics_chart/visible/{key}", True, type=bool)
+            button.setChecked(bool(visible))
             button.setIconSize(QSize(20, 8))
             button.hide()
-            button.toggled.connect(lambda _checked, key=key: self._update_legend_swatch(key))
+            button.toggled.connect(lambda checked, key=key: self._set_series_visible(key, checked))
             self._buttons[key] = button
         self.refresh_theme()
 
@@ -209,6 +211,10 @@ class MetricsHistoryChart(QWidget):
         for key in self._buttons:
             self._update_legend_swatch(key)
         self._refresh_legend_captions()
+
+    def _set_series_visible(self, key: str, visible: bool) -> None:
+        self._settings.setValue(f"metrics_chart/visible/{key}", visible)
+        self._update_legend_swatch(key)
 
     def _update_legend_swatch(self, key: str) -> None:
         button = self._buttons[key]
