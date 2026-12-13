@@ -13,15 +13,9 @@ typedef enum {
     RCMD_NONE = 0,
     RCMD_LOAD_OUTPUT_ON,
     RCMD_LOAD_OUTPUT_OFF,
-    RCMD_START_SETTLE_TIMER,
-    RCMD_CANCEL_SETTLE_TIMER,
     RCMD_INA_REQUEST,
     RCMD_START_MEASURE_TIMEOUT,
     RCMD_CANCEL_MEASURE_TIMEOUT,
-    RCMD_BUZZER_PLAY,
-    RCMD_BUZZER_CANCEL,
-    RCMD_BUZZER_REQUEST_SHUTDOWN,
-    RCMD_EMIT_BUZZER_DONE,
     RCMD_BLE_START,
     RCMD_BLE_START_ADVERTISING,
     RCMD_BLE_REFRESH_ADVERTISING,
@@ -36,13 +30,8 @@ typedef struct {
     uint32_t operation_id;
     uint32_t request_id;
     measure_context_t context;
-    buzzer_operation_t buzzer_operation;
-    buzzer_pattern_t pattern;
     uint32_t duration_ms;
-    uint16_t off_ms;
-    uint8_t repeats;
     uint16_t conn_handle;
-    int32_t error;
     bool bool_value;
 } runtime_command_t;
 

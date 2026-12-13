@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 
 #include "app_tasks.h"
+#include "boot_check.h"
 #include "ecdh.h"
 #include "gap.h"
 #include "load_runtime.h"
@@ -38,7 +39,7 @@ static void create_runtime_timers(void) {
         .dispatch_method = ESP_TIMER_TASK,
         .name = "term"
     };
-    ESP_ERROR_CHECK(esp_timer_create(&targs, &g_term_timer));
+    require_boot_ok(esp_timer_create(&targs, &g_term_timer), "term timer");
 
     esp_timer_create_args_t pargs = {
         .callback = pair_timeout_cb,
@@ -46,7 +47,7 @@ static void create_runtime_timers(void) {
         .dispatch_method = ESP_TIMER_TASK,
         .name = "pair_timeout"
     };
-    ESP_ERROR_CHECK(esp_timer_create(&pargs, &g_pair_timer));
+    require_boot_ok(esp_timer_create(&pargs, &g_pair_timer), "pair timer");
 }
 
 void app_main(void) {
@@ -69,18 +70,18 @@ void app_main(void) {
     runtime_config_tests_force_link();
     buzzer_tests_force_link();
     connect_window_tests_force_link();
-    ESP_ERROR_CHECK(nvs_flash_init());
+    require_boot_ok(nvs_flash_init(), "NVS");
     unity_run_all_tests();
     return;
 #endif
 
-    ESP_ERROR_CHECK(nvs_flash_init());
+    require_boot_ok(nvs_flash_init(), "NVS");
     runtime_config_init();
 
     /* Restore held outputs before any other hardware is initialized. */
     load_runtime_init();
 
-    ESP_ERROR_CHECK(shared_i2c_bus_init());
+    require_boot_ok(shared_i2c_bus_init(), "shared I2C");
 
     fsm_reset();
     nvs_load_or_empty();

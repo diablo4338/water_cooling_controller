@@ -30,6 +30,7 @@ static struct host_timer timers[3];
 static size_t timer_count;
 static int64_t now_us;
 static int fail_next_timer_start;
+static bool fail_stop;
 static int fail_next_gpio_set;
 static int fail_next_gpio_get;
 static int gpio_levels[32];
@@ -38,12 +39,6 @@ static size_t event_count;
 static bool event_publish_result = true;
 static size_t sleep_attempt_finished_count;
 static int failures;
-static bool buzzer_enabled = true;
-
-void runtime_config_get(runtime_config_t *config) {
-    memset(config, 0, sizeof(*config));
-    config->buzzer_enabled = buzzer_enabled;
-}
 
 #define CHECK(condition)                                                       \
     do {                                                                       \
@@ -138,6 +133,7 @@ esp_err_t esp_timer_start_once(esp_timer_handle_t timer, uint64_t timeout_us) {
 }
 
 esp_err_t esp_timer_stop(esp_timer_handle_t timer) {
+    if (fail_stop) return ESP_FAIL;
     if (timer) timer->active = false;
     return ESP_OK;
 }
@@ -252,80 +248,103 @@ static size_t count_events(runtime_event_kind_t kind, uint32_t operation_id) {
     return count;
 }
 
+bool esp_timer_is_active(esp_timer_handle_t timer) {
+    return timer->active;
+}
+
+static void expire_phase(void) {
+    CHECK(s_beep_timer->active);
+    now_us = s_beep_timer->deadline_us;
+    s_beep_timer->active = false;
+    s_beep_timer->callback(s_beep_timer->arg);
+}
+
 int main(void) {
     CHECK(action_executor_init());
-    runtime_command_t play = runtime_command_make(RCMD_BUZZER_PLAY, 1);
-    play.duration_ms = 80;
-    play.off_ms = 40;
-    play.repeats = 2;
+    buzzer_fsm_t owner = {0};
+    buzzer_fsm_config_t config = {
+        .enabled = true, .button_ms = 80, .error_on_ms = 80,
+        .error_off_ms = 40, .error_repeats = 3,
+    };
+    CHECK(buzzer_fsm_init(&owner, &buzzer_io));
+    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_ERROR, ++now_us));
+    CHECK(!buzzer_fsm_init(&owner, &buzzer_io));
+    CHECK(gpio_levels[GPIO_NUM_0]);
+    event_publish_result = false;
+    for (int i = 0; i < 5; ++i) {
+        CHECK(gpio_levels[GPIO_NUM_0] == !(i % 2));
+        CHECK(s_beep_timer->deadline_us - now_us == (i % 2 ? 40000 : 80000));
+        CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, now_us));
+        phase_callback(&owner); /* stale callback */
+        CHECK(owner.state == BUZZER_FSM_BEEPING);
+        expire_phase();
+    }
+    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(owner.state == BUZZER_FSM_IDLE);
+    CHECK(event_count == 0);
+    event_publish_result = true;
 
-    reset_events();
-    submit_and_execute(play);
-    CHECK(gpio_levels[GPIO_NUM_0] == 1);
-    now_us = 80000;
-    beep_timer_cb(NULL);
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(count_events(RTEVT_BEEP_FINISHED, 1) == 0);
-    now_us = 120000;
-    beep_timer_cb(NULL);
-    CHECK(gpio_levels[GPIO_NUM_0] == 1);
-    now_us = 200000;
-    beep_timer_cb(NULL);
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(count_events(RTEVT_BEEP_FINISHED, 1) == 1);
-    beep_timer_cb(NULL);
-    CHECK(count_events(RTEVT_BEEP_FINISHED, 1) == 1);
-
-    reset_events();
-    play.operation_id = 2;
-    submit_and_execute(play);
-    now_us += 1000;
-    beep_timer_cb(NULL);
-    CHECK(gpio_levels[GPIO_NUM_0] == 1);
-    CHECK(count_events(RTEVT_BEEP_FINISHED, 2) == 0);
-
-    play.operation_id = 3;
-    submit_and_execute(play);
-    now_us += 80000;
-    beep_timer_cb(NULL);
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(s_beep.active);
-    runtime_command_t stale_cancel = runtime_command_make(RCMD_BUZZER_CANCEL, 2);
-    submit_and_execute(stale_cancel);
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(s_beep.active);
-
-    runtime_command_t cancel = runtime_command_make(RCMD_BUZZER_CANCEL, 3);
-    submit_and_execute(cancel);
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(!s_beep.active);
-    now_us += 100000;
-    beep_timer_cb(NULL);
-    CHECK(count_events(RTEVT_BEEP_FINISHED, 3) == 0);
-
-    play.operation_id = 4;
-    submit_and_execute(play);
-    now_us += 1000;
-    beep_timer_cb(NULL);
-    CHECK(gpio_levels[GPIO_NUM_0] == 1);
-    CHECK(s_beep.active);
-    cancel.operation_id = 4;
-    submit_and_execute(cancel);
-
-    reset_events();
-    play.operation_id = 5;
-    fail_next_timer_start = 1;
-    submit_and_execute(play);
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(!s_beep.active);
-    CHECK(count_events(RTEVT_ACTION_FAILED, 5) == 1);
-
-    reset_events();
-    play.operation_id = 6;
     fail_next_gpio_set = 1;
-    submit_and_execute(play);
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(count_events(RTEVT_ACTION_FAILED, 6) == 1);
+    CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
+    CHECK(owner.state == BUZZER_FSM_IDLE);
+    fail_next_timer_start = 1;
+    CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
+    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_ERROR, ++now_us));
+    fail_next_timer_start = 1;
+    expire_phase();
+    CHECK(owner.state == BUZZER_FSM_IDLE);
+    CHECK(!gpio_levels[GPIO_NUM_0]);
+
+    CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_ERROR, ++now_us));
+    expire_phase();
+    fail_next_gpio_set = 1;
+    expire_phase();
+    CHECK(owner.state == BUZZER_FSM_IDLE);
+    CHECK(!gpio_levels[GPIO_NUM_0]);
+
+    CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
+    fail_next_gpio_set = 2;
+    expire_phase();
+    CHECK(owner.state == BUZZER_FSM_FAULT);
+    CHECK(gpio_levels[GPIO_NUM_0]);
+    CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
+    buzzer_check_deadline(&owner);
+    CHECK(owner.state == BUZZER_FSM_FAULT);
+    buzzer_check_deadline(&owner);
+    CHECK(owner.state == BUZZER_FSM_IDLE);
+    CHECK(!gpio_levels[GPIO_NUM_0]);
+
+    CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_ERROR, ++now_us));
+    now_us += 400000;
+    buzzer_check_deadline(&owner);
+    CHECK(owner.state == BUZZER_FSM_BEEPING && !owner.phase_on);
+    CHECK(owner.repeats_left == 2 && s_beep_timer->active);
+    fail_stop = true;
+    now_us += 400000;
+    buzzer_check_deadline(&owner);
+    CHECK(owner.state == BUZZER_FSM_FAULT && !gpio_levels[GPIO_NUM_0]);
+    fail_stop = false;
+    buzzer_check_deadline(&owner);
+    CHECK(owner.state == BUZZER_FSM_IDLE && !s_beep_timer->active);
+
+    runtime_command_t queued = runtime_command_make(RCMD_NONE, 0);
+    for (size_t i = 0; i < ACTION_QUEUE_DEPTH; ++i) CHECK(action_executor_submit(&queued));
+    CHECK(!action_executor_submit(&queued));
+    CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
+    CHECK(gpio_levels[GPIO_NUM_0]);
+    now_us += 400000;
+    buzzer_check_deadline(&owner);
+    CHECK(owner.state == BUZZER_FSM_IDLE && !s_beep_timer->active);
+    CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
+    phase_callback(&owner);
+    CHECK(gpio_levels[GPIO_NUM_0]);
+    config.enabled = false;
+    expire_phase();
+    CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
+    for (size_t i = 0; i < ACTION_QUEUE_DEPTH; ++i) execute_next();
+    CHECK(!gpio_levels[GPIO_NUM_0]);
 
     reset_events();
     runtime_command_t load_off = runtime_command_make(RCMD_LOAD_OUTPUT_OFF, 7);
@@ -389,65 +408,12 @@ int main(void) {
     CHECK(events[event_count - 1].error != ESP_OK);
 
     reset_events();
-    play.operation_id = 9;
-    play.duration_ms = 10;
-    play.repeats = 1;
-    submit_and_execute(play);
-    now_us += 10000;
-    fail_next_gpio_set = 1;
-    beep_timer_cb(NULL);
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(count_events(RTEVT_ACTION_FAILED, 9) == 1);
-    CHECK(count_events(RTEVT_BEEP_FINISHED, 9) == 0);
-
-    reset_events();
-    play.operation_id = 10;
-    play.duration_ms = 80;
-    play.repeats = 2;
-    submit_and_execute(play);
-    fail_next_gpio_set = 1;
-    cancel.operation_id = 10;
-    submit_and_execute(cancel);
-    CHECK(count_events(RTEVT_ACTION_FAILED, 10) == 1);
-    CHECK(!s_beep.active);
-    CHECK(gpio_levels[GPIO_NUM_0] == 1);
-    CHECK(gpio_set_level(GPIO_NUM_0, 0) == ESP_OK);
-
-    play.operation_id = 11;
-    submit_and_execute(play);
-    runtime_command_t queued = runtime_command_make(RCMD_NONE, 0);
-    for (size_t i = 0; i < ACTION_QUEUE_DEPTH; ++i) {
-        CHECK(action_executor_submit(&queued));
-    }
-    cancel.operation_id = 11;
-    CHECK(!action_executor_submit(&cancel));
-    CHECK(s_beep.active);
-    for (size_t i = 0; i < ACTION_QUEUE_DEPTH; ++i) execute_next();
-    submit_and_execute(cancel);
-    CHECK(!s_beep.active);
-
-    reset_events();
     event_publish_result = false;
     runtime_command_t sleep = runtime_command_make(RCMD_ENTER_DEEP_SLEEP, 0);
     size_t sleep_finished_before = sleep_attempt_finished_count;
     execute_command(&sleep);
     CHECK(sleep_attempt_finished_count == sleep_finished_before + 1U);
     event_publish_result = true;
-
-    reset_events();
-    play.operation_id = 20;
-    CHECK(action_executor_submit(&play));
-    buzzer_enabled = false; /* Apply after enqueue, before playback. */
-    execute_next();
-    CHECK(gpio_levels[GPIO_NUM_0] == 0);
-    CHECK(!s_beep.active);
-    CHECK(count_events(RTEVT_BEEP_FINISHED, 20) == 1);
-    buzzer_enabled = true;
-    play.operation_id = 21;
-    submit_and_execute(play);
-    CHECK(gpio_levels[GPIO_NUM_0] == 1);
-    cancel.operation_id = 21;
-    submit_and_execute(cancel);
 
     if (failures != 0) {
         fprintf(stderr, "%d action-executor assertions failed\n", failures);

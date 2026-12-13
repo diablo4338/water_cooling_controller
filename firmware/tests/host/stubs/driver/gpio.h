@@ -33,4 +33,17 @@ esp_err_t gpio_hold_dis(gpio_num_t gpio_num);
 esp_err_t gpio_hold_en(gpio_num_t gpio_num);
 void gpio_deep_sleep_hold_en(void);
 
+#define GPIO_NUM_4 4
+#define GPIO_NUM_5 5
+#define GPIO_NUM_6 6
+#define GPIO_NUM_19 19
+#define GPIO_IS_VALID_GPIO(pin) ((pin) >= 0 && (pin) < 22)
+#define GPIO_MODE_INPUT 2
+#define GPIO_PULLUP_ENABLE 1
+#define GPIO_INTR_NEGEDGE 2
+#define GPIO_INTR_LOW_LEVEL 4
+esp_err_t gpio_install_isr_service(int flags);
+esp_err_t gpio_isr_handler_add(gpio_num_t pin, void (*handler)(void *), void *arg);
+esp_err_t gpio_wakeup_enable(gpio_num_t pin, int type);
+
 #endif

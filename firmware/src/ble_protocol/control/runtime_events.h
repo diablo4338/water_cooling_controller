@@ -15,13 +15,9 @@ typedef enum {
     RTEVT_PERIODIC_TICK,
     RTEVT_LOAD_GPIO_APPLIED,
     RTEVT_LOAD_GPIO_FAILED,
-    RTEVT_SETTLE_ELAPSED,
     RTEVT_MEASURE_TIMEOUT,
     RTEVT_INA_SAMPLE_OK,
     RTEVT_INA_SAMPLE_FAILED,
-    RTEVT_BEEP_FINISHED,
-    RTEVT_BUZZER_DONE,
-    RTEVT_BUZZER_REQUEST_SHUTDOWN,
     RTEVT_BLE_WINDOW_REQUEST,
     RTEVT_BLE_PAIRING_REQUEST,
     RTEVT_BLE_PAIR_TIMEOUT,
@@ -54,27 +50,11 @@ typedef enum {
     MEASURE_NEED_CHARGING,
 } measure_context_t;
 
-typedef enum {
-    BUZZER_OP_STARTUP = 0,
-    BUZZER_OP_SHUTDOWN,
-    BUZZER_OP_WARNING,
-    BUZZER_OP_BUTTON,
-} buzzer_operation_t;
-
-typedef enum {
-    BUZZER_PATTERN_NONE = 0,
-    BUZZER_PATTERN_NORMAL,
-    BUZZER_PATTERN_LOW_BATTERY,
-    BUZZER_PATTERN_WARNING,
-    BUZZER_PATTERN_ERROR,
-} buzzer_pattern_t;
-
 typedef struct {
     runtime_event_kind_t kind;
-    uint32_t operation_id;      /* owning load/buzzer/BLE operation, 0 if none */
+    uint32_t operation_id;      /* owning load/BLE operation, 0 if none */
     uint32_t request_id;        /* correlated asynchronous request, 0 if none */
     measure_context_t context;
-    buzzer_operation_t buzzer_operation;
     int64_t timestamp_us;
     int64_t monotonic_timestamp_us;
     float voltage_v;

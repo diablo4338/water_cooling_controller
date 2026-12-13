@@ -75,7 +75,7 @@ static void qualify_need_charging(load_fsm_t *fsm) {
     assert(fsm->charging_phase == LOAD_CHARGE_TURNING_ON);
     assert(!fsm->low_current_pending);
     assert(count_command(&commands, RCMD_LOAD_OUTPUT_ON) == 1);
-    assert(count_command(&commands, RCMD_BUZZER_PLAY) == 0);
+    assert(commands.count == 1);
 }
 
 static void acknowledge(load_fsm_t *fsm, bool on, uint32_t operation_id,
@@ -483,7 +483,7 @@ static void test_sleep_restore_deadlines_and_ble_policy(void) {
     assert(fsm.state == LOAD_FSM_STOPPING);
     assert(count_command(&commands, RCMD_LOAD_OUTPUT_OFF) == 1);
     assert(count_command(&commands, RCMD_LOAD_OUTPUT_ON) == 0);
-    assert(count_command(&commands, RCMD_BUZZER_REQUEST_SHUTDOWN) == 0);
+    assert(commands.count == 1);
     acknowledge(&fsm, false, fsm.operation_id, end + 1);
     assert(fsm.state == LOAD_FSM_IDLE);
 }

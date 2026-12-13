@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "event_bus.h"
+#include "runtime_core.h"
 #include "power_manager.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -100,8 +101,79 @@ static runtime_event_t event_with_id(uint32_t id) {
     return event;
 }
 
+static int64_t now;
+static bool armed;
+static bool high;
+static void noop(void) {}
+static int64_t clock_us(void) { return now; }
+static bool level(bool value) { high = value; return true; }
+static bool arm(uint64_t us) { armed = true; return true; }
+static bool stop(void) { armed = false; return true; }
+static bool active(void) { return armed; }
+
+static void test_overflow_during_playback(void) {
+    const buzzer_io_t io = {
+        .lock = noop, .unlock = noop, .now = clock_us,
+        .level = level, .arm = arm, .stop = stop, .armed = active,
+    };
+    buzzer_fsm_config_t config = {
+        .enabled = true, .button_ms = 100, .low_ms = 500, .threshold_mv = 7000,
+    };
+    runtime_core_t core;
+    runtime_core_init(&core, NULL, &config, NULL, true, false, 0, true, false, 1);
+    CHECK(buzzer_fsm_init(&core.buzzer, &io));
+    CHECK(event_bus_lock_dispatch(0));
+    now = 100;
+    CHECK(buzzer_try_play(&core.buzzer, &config, BUZZER_PATTERN_NORMAL, now));
+    event_bus_unlock_dispatch();
+
+    CHECK(event_bus_lock_dispatch(0));
+    CHECK(event_bus_begin_sleep_gate());
+    CHECK(!event_bus_lock_dispatch(0)); /* no admission past the final gate */
+    power_snapshot_t snapshot = {
+        .load_state = LOAD_FSM_IDLE, .ble_state = BLE_FSM_OFF,
+        .buzzer_state = buzzer_fsm_state(&core.buzzer),
+    };
+    CHECK(!power_manager_can_sleep(&snapshot));
+    event_bus_cancel_sleep_gate();
+    event_bus_unlock_dispatch();
+
+    runtime_event_t filler = runtime_event_make(RTEVT_NONE, 0);
+    for (unsigned i = 0; i < EVENT_BUS_DEPTH; ++i) CHECK(event_bus_publish(&filler));
+    runtime_event_t low = runtime_event_make(RTEVT_INA_SAMPLE_OK, 200);
+    low.monotonic_timestamp_us = 200;
+    low.voltage_v = 6;
+    low.current_ma = 200;
+    low.context = MEASURE_PERIODIC;
+    CHECK(event_bus_publish(&low)); /* forced into overflow */
+    runtime_event_t next;
+    CHECK(event_bus_receive(&next, 0));
+    filler.request_id = 99;
+    CHECK(event_bus_publish(&filler));
+    now = core.buzzer.phase_deadline_us;
+    armed = false;
+    buzzer_timer_elapsed(&core.buzzer);
+    CHECK(!high);
+    for (unsigned i = 0; i < EVENT_BUS_DEPTH; ++i) CHECK(event_bus_receive(&next, 0));
+    CHECK(next.request_id == 99);
+    CHECK(event_bus_receive(&next, 0));
+    CHECK(next.kind == RTEVT_INA_SAMPLE_OK);
+    runtime_command_list_t commands = {0};
+    runtime_core_step(&core, &next, now + 1, &commands);
+    CHECK(core.warning.low_alerted && !high);
+    CHECK(core.buzzer.operation_id == 1);
+    CHECK(event_bus_lock_dispatch(0));
+    CHECK(event_bus_begin_sleep_gate());
+    snapshot.buzzer_state = buzzer_fsm_state(&core.buzzer);
+    CHECK(power_manager_can_sleep(&snapshot));
+    CHECK(!event_bus_lock_dispatch(0));
+    event_bus_cancel_sleep_gate();
+    event_bus_unlock_dispatch();
+}
+
 int main(void) {
     CHECK(event_bus_init());
+    test_overflow_during_playback();
 
     CHECK(event_bus_begin_sleep_gate());
     runtime_event_t during_sleep = event_with_id(10);

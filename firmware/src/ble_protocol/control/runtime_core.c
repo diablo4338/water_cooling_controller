@@ -1,55 +1,7 @@
 #include "runtime_core.h"
 
+#include <math.h>
 #include <string.h>
-
-#define RUNTIME_STARTUP_FEEDBACK_GRACE_MS 500ULL
-#define RUNTIME_SHUTDOWN_FEEDBACK_GRACE_MS 500ULL
-#define RUNTIME_BUZZER_DEADLINE_GRACE_MS 250ULL
-
-/* The Load fallback outlives every Buzzer phase and its runtime poll delays. */
-static int64_t add_milliseconds(int64_t now_us, uint64_t duration_ms) {
-    if (now_us < 0 ||
-        duration_ms > (uint64_t)(INT64_MAX - now_us) / 1000ULL) {
-        return INT64_MAX;
-    }
-    return now_us + (int64_t)(duration_ms * 1000ULL);
-}
-
-static uint64_t startup_feedback_timeout_ms(
-    const buzzer_fsm_config_t *config) {
-    uint64_t settle_ms = config->settle_ms < BUZZER_SETTLE_MS
-                             ? BUZZER_SETTLE_MS
-                             : config->settle_ms;
-    uint64_t measure_ms = config->measure_timeout_ms == 0
-                              ? 1U
-                              : config->measure_timeout_ms;
-    uint64_t error_ms = (uint64_t)config->error_on_ms *
-                        config->error_repeats;
-    if (config->error_repeats > 1) {
-        error_ms += (uint64_t)config->error_off_ms *
-                    (config->error_repeats - 1U);
-    }
-    uint64_t playback_ms = config->button_ms;
-    if (config->combined_ms > playback_ms) playback_ms = config->combined_ms;
-    if (error_ms > playback_ms) playback_ms = error_ms;
-    uint64_t warning_ms = config->low_ms == 0
-                              ? 0
-                              : (uint64_t)config->low_ms +
-                                    RUNTIME_BUZZER_DEADLINE_GRACE_MS;
-    return settle_ms + measure_ms + playback_ms +
-           RUNTIME_BUZZER_DEADLINE_GRACE_MS +
-           RUNTIME_STARTUP_FEEDBACK_GRACE_MS + warning_ms;
-}
-
-static uint64_t shutdown_feedback_timeout_ms(
-    const buzzer_fsm_config_t *config) {
-    uint64_t measure_ms = config->measure_timeout_ms == 0
-                              ? 1U
-                              : config->measure_timeout_ms;
-    return measure_ms + config->low_ms +
-           RUNTIME_BUZZER_DEADLINE_GRACE_MS +
-           RUNTIME_SHUTDOWN_FEEDBACK_GRACE_MS;
-}
 
 void runtime_core_init(runtime_core_t *core,
                        const load_fsm_config_t *load_config,
@@ -69,105 +21,145 @@ void runtime_core_init(runtime_core_t *core,
 
     load_fsm_init(&core->load, restored_working, load_low_pending,
                   load_low_since_us);
-    buzzer_fsm_init(&core->buzzer, &core->buzzer_config, buzzer_low_pending,
-                    buzzer_low_alerted, buzzer_low_since_us);
-    if (!core->load.output_on) {
-        buzzer_fsm_reset_low_warning(&core->buzzer);
+    if (restored_working) {
+        core->warning = (voltage_warning_t) {
+            .low_pending = buzzer_low_pending,
+            .low_alerted = buzzer_low_alerted,
+            .low_since_us = buzzer_low_since_us,
+            .threshold_mv = core->buzzer_config.threshold_mv,
+        };
     }
     ble_fsm_init(&core->ble, 0);
+}
+
+static bool low_voltage(const runtime_core_t *core, float voltage) {
+    return core->buzzer_config.threshold_mv && isfinite(voltage) &&
+           voltage * 1000.0f < core->buzzer_config.threshold_mv;
+}
+
+static void cue(runtime_core_t *core, buzzer_pattern_t pattern, int64_t source_us) {
+    buzzer_try_play(&core->buzzer, &core->buzzer_config, pattern, source_us);
+}
+
+static void voltage_cue(runtime_core_t *core, float voltage, int64_t source_us) {
+    cue(core, low_voltage(core, voltage) ? BUZZER_PATTERN_LOW_BATTERY
+                                         : BUZZER_PATTERN_NORMAL, source_us);
+}
+
+static void periodic_warning(runtime_core_t *core, const runtime_event_t *event,
+                             int64_t source_us) {
+    voltage_warning_t *w = &core->warning;
+    const buzzer_fsm_config_t *config = &core->buzzer_config;
+    if (event->kind != RTEVT_INA_SAMPLE_OK || !low_voltage(core, event->voltage_v)) {
+        *w = (voltage_warning_t){0};
+    } else if (!w->low_pending || w->threshold_mv != config->threshold_mv ||
+               event->timestamp_us < w->low_since_us) {
+        *w = (voltage_warning_t){
+            .low_pending = true, .low_since_us = event->timestamp_us,
+            .threshold_mv = config->threshold_mv,
+        };
+    } else if (!w->low_alerted && event->timestamp_us - w->low_since_us >
+               (int64_t)config->low_delay_s * 1000000LL) {
+        w->low_alerted = true; /* Consume the episode even on BUSY. */
+        cue(core, BUZZER_PATTERN_WARNING, source_us);
+    }
+}
+
+static void request_sample(runtime_core_t *core, measure_context_t context,
+                           int64_t now_us, runtime_command_list_t *commands) {
+    runtime_measurement_t *m = context == MEASURE_STARTUP
+                               ? &core->startup : &core->shutdown;
+    *m = (runtime_measurement_t){
+        .operation_id = core->load.operation_id,
+        .request_id = runtime_event_next_id(),
+        .deadline_us = now_us + INA_MEASURE_TIMEOUT_US,
+    };
+    runtime_command_t request = runtime_command_make(RCMD_INA_REQUEST, m->operation_id);
+    request.request_id = m->request_id;
+    request.context = context;
+    if (!runtime_command_list_push(commands, &request)) {
+        m->request_id = 0;
+        if (context == MEASURE_STARTUP) cue(core, BUZZER_PATTERN_ERROR, now_us);
+    }
+}
+
+bool runtime_measurement_matches(const runtime_core_t *core,
+                                 const runtime_event_t *event, int64_t now_us) {
+    if (event->context != MEASURE_STARTUP && event->context != MEASURE_SHUTDOWN)
+        return false;
+    const runtime_measurement_t *m = event->context == MEASURE_STARTUP
+                                     ? &core->startup : &core->shutdown;
+    return m->request_id && event->request_id == m->request_id &&
+           event->operation_id == m->operation_id && now_us < m->deadline_us;
+}
+
+static void handle_sample(runtime_core_t *core, const runtime_event_t *event,
+                          int64_t now_us, int64_t source_us) {
+    /* The cue originates when the result is produced, before bus delivery. */
+    if (!runtime_measurement_matches(core, event, now_us)) return;
+    bool startup = event->context == MEASURE_STARTUP;
+    runtime_measurement_t *m = startup ? &core->startup : &core->shutdown;
+    m->request_id = 0;
+    bool valid = event->kind == RTEVT_INA_SAMPLE_OK && isfinite(event->voltage_v);
+    if (startup) {
+        if (valid) voltage_cue(core, event->voltage_v, source_us);
+        else cue(core, BUZZER_PATTERN_ERROR, source_us);
+    } else if (valid && low_voltage(core, event->voltage_v)) {
+        cue(core, BUZZER_PATTERN_WARNING, source_us);
+    }
 }
 
 void runtime_core_step(runtime_core_t *core, const runtime_event_t *event,
                        int64_t now_us, runtime_command_list_t *commands) {
     if (!core || !event || !commands) return;
+    load_fsm_state_t previous = core->load.state;
+    bool was_on = core->load.output_on;
+    int64_t source_us = event->monotonic_timestamp_us > 0
+                        ? event->monotonic_timestamp_us : now_us;
+    load_fsm_step(&core->load, event, &core->load_config,
+                  event->timestamp_us > 0 ? event->timestamp_us : now_us, commands);
 
-    /* Preserve source events: Load accepts button and motion; BLE accepts button only. */
-    bool load_on_confirmed =
-        (event->kind == RTEVT_LOAD_GPIO_APPLIED && event->bool_value) ||
-        (event->kind == RTEVT_LOAD_GPIO_VERIFIED &&
-         event->command_kind == RCMD_LOAD_OUTPUT_ON &&
-         event->error == 0 && event->bool_value);
-    bool new_load_on_ack =
-        load_on_confirmed &&
-        core->load.state == LOAD_FSM_STARTING && !core->load.output_on &&
-        event->operation_id == core->load.operation_id;
-    bool current_shutdown_request =
-        event->kind == RTEVT_BUZZER_REQUEST_SHUTDOWN &&
-        core->load.state == LOAD_FSM_STOPPING &&
-        event->operation_id == core->load.shutdown_operation_id;
-    load_fsm_state_t previous_load_state = core->load.state;
-    bool previous_output_on = core->load.output_on;
-
-    int64_t load_now_us = event->timestamp_us > 0 ? event->timestamp_us : now_us;
-    load_fsm_step(&core->load, event, &core->load_config, load_now_us,
-                  commands);
-    if (previous_output_on && !core->load.output_on) {
-        buzzer_fsm_reset_low_warning(&core->buzzer);
-    }
-    if (new_load_on_ack && core->load.state == LOAD_FSM_STARTING) {
-        core->load.feedback_deadline_us = add_milliseconds(
-            load_now_us, startup_feedback_timeout_ms(&core->buzzer_config));
-    } else if (previous_load_state == LOAD_FSM_WORKING &&
-               core->load.state == LOAD_FSM_STOPPING) {
-        core->load.feedback_deadline_us = add_milliseconds(
-            load_now_us, shutdown_feedback_timeout_ms(&core->buzzer_config));
-    }
-
-    /* Only a newly accepted physical ON result may begin startup feedback.
-     * Shutdown requests are correlated with the Load operation as well. */
-    runtime_event_t buzzer_event = *event;
-    if (new_load_on_ack &&
-        event->kind == RTEVT_LOAD_GPIO_VERIFIED) {
-        buzzer_event.kind = RTEVT_LOAD_GPIO_APPLIED;
-        buzzer_event.bool_value = true;
-    }
-
-    /* Charging blink cycles and thermal presses must remain silent. Cancel
-     * any warning already playing when Load enters this state, and discard
-     * queued cues so they cannot resume after recovery. */
-    if (core->load.state == LOAD_FSM_NEED_CHARGING &&
-        previous_load_state != LOAD_FSM_NEED_CHARGING) {
-        if (buzzer_fsm_is_active(&core->buzzer)) {
-            runtime_command_t cancel = runtime_command_make(
-                RCMD_BUZZER_CANCEL, core->buzzer.operation_id);
-            runtime_command_list_push(commands, &cancel);
+    if (previous == LOAD_FSM_STARTING && core->load.state == LOAD_FSM_WORKING) {
+        request_sample(core, MEASURE_STARTUP, now_us, commands);
+    } else if (previous == LOAD_FSM_WORKING && core->load.state == LOAD_FSM_STOPPING) {
+        /* Sample under load. Both commands leave this dispatch together.
+         * Neither the result nor playback gates the OFF action. */
+        uint8_t index = commands->count;
+        request_sample(core, MEASURE_SHUTDOWN, now_us, commands);
+        if (index && commands->count > index &&
+            commands->items[index - 1].kind == RCMD_LOAD_OUTPUT_OFF) {
+            runtime_command_t off = commands->items[index - 1];
+            commands->items[index - 1] = commands->items[index];
+            commands->items[index] = off;
         }
-        buzzer_fsm_init(&core->buzzer, &core->buzzer_config, false, false, 0);
     }
 
-    if (core->load.state != LOAD_FSM_NEED_CHARGING &&
-        (event->kind != RTEVT_LOAD_GPIO_APPLIED || new_load_on_ack) &&
-        (event->kind != RTEVT_BUZZER_REQUEST_SHUTDOWN ||
-         current_shutdown_request)) {
-        buzzer_fsm_config_t buzzer_config = core->buzzer_config;
-        buzzer_config.load_output_on =
-            event->kind == RTEVT_THERMAL_BUTTON_PRESSED
-                ? previous_output_on : core->load.output_on;
-        buzzer_fsm_step(&core->buzzer, &buzzer_event, &buzzer_config,
-                        now_us, commands);
+    bool charging = core->load.state == LOAD_FSM_NEED_CHARGING;
+    if (!core->load.output_on || charging || core->load.state == LOAD_FSM_STOPPING)
+        core->warning = (voltage_warning_t){0};
+
+    if (event->kind == RTEVT_THERMAL_BUTTON_PRESSED && was_on && !charging) {
+        voltage_cue(core, event->voltage_v, source_us);
+    } else if (event->kind == RTEVT_INA_SAMPLE_OK ||
+               event->kind == RTEVT_INA_SAMPLE_FAILED) {
+        if (event->context == MEASURE_PERIODIC) {
+            if (core->load.state == LOAD_FSM_WORKING)
+                periodic_warning(core, event, source_us);
+        } else {
+            handle_sample(core, event, now_us, source_us);
+        }
+    } else if (event->kind == RTEVT_ACTION_FAILED &&
+               event->command_kind == RCMD_INA_REQUEST) {
+        handle_sample(core, event, now_us, source_us);
+    } else if (event->kind == RTEVT_DEADLINE_CHECK) {
+        buzzer_check_deadline(&core->buzzer);
+        if (core->startup.request_id && now_us >= core->startup.deadline_us) {
+            core->startup.request_id = 0;
+            /* A delayed poll must not replay a timeout that expired while busy. */
+            cue(core, BUZZER_PATTERN_ERROR, core->startup.deadline_us);
+        }
+        if (core->shutdown.request_id && now_us >= core->shutdown.deadline_us)
+            core->shutdown.request_id = 0;
     }
-    ble_fsm_step(&core->ble, event, &core->ble_config, now_us,
-                 commands);
-}
-
-bool runtime_core_command_event(const runtime_command_t *command,
-                                runtime_event_t *event) {
-    if (!command || !event) return false;
-
-    switch (command->kind) {
-        case RCMD_BUZZER_REQUEST_SHUTDOWN:
-            *event = runtime_event_make(RTEVT_BUZZER_REQUEST_SHUTDOWN, 0);
-            event->operation_id = command->operation_id;
-            return true;
-
-        case RCMD_EMIT_BUZZER_DONE:
-            *event = runtime_event_make(RTEVT_BUZZER_DONE, 0);
-            event->operation_id = command->operation_id;
-            event->buzzer_operation = command->buzzer_operation;
-            event->error = command->error;
-            return true;
-
-        default:
-            return false;
-    }
+    ble_fsm_step(&core->ble, event, &core->ble_config, source_us, commands);
 }

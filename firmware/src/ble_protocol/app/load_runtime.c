@@ -17,6 +17,8 @@
 #include "action_executor.h"
 #include "ads1115.h"
 #include "buzzer_fsm.h"
+#include "buzzer_init.h"
+#include "boot_check.h"
 #include "connect_window.h"
 #include "event_bus.h"
 #include "ina226.h"
@@ -96,6 +98,7 @@ static reed_detector_t s_reed_detector;
 static bool s_reed_publication_fault;
 static bool s_reed_publication_pending;
 
+static bool s_output_ready;
 static bool s_boot_measurement_pending;
 static bool s_event_bus_fault_reported;
 static int64_t s_boot_started_us;
@@ -188,8 +191,7 @@ static void refresh_configs(void) {
     s_load_config.low_current_timeout_us =
         (int64_t)config.idle_timeout_s * 1000000LL;
     s_load_config.need_charging_confirm_us = 5000000LL;
-    s_load_config.measure_timeout_us =
-        (int64_t)BUZZER_MEASURE_TIMEOUT_MS * 1000LL;
+    s_load_config.measure_timeout_us = INA_MEASURE_TIMEOUT_US;
     s_load_config.charging_blink_interval_ms =
         config.charging_blink_interval_ms;
 
@@ -200,11 +202,9 @@ static void refresh_configs(void) {
         .button_ms = config.buzzer_button_ms,
         .low_ms = config.buzzer_low_ms,
         .combined_ms = config.buzzer_combined_ms,
-        .settle_ms = BUZZER_SETTLE_MS,
-        .measure_timeout_ms = BUZZER_MEASURE_TIMEOUT_MS,
-        .error_on_ms = BUZZER_ERROR_ON_MS,
-        .error_off_ms = BUZZER_ERROR_OFF_MS,
-        .error_repeats = BUZZER_ERROR_REPEATS,
+        .error_on_ms = 150U,
+        .error_off_ms = 150U,
+        .error_repeats = 3U,
     };
 
     s_ble_config.window_us = CONNECT_WINDOW_US;
@@ -281,24 +281,17 @@ static void update_retained_from_core(void) {
     s_retained.charging_low_pending = s_core.load.low_voltage_current_pending;
     s_retained.charging_low_since_us = s_core.load.low_voltage_current_since_us;
 
-    s_retained.buzzer_low_pending = s_core.buzzer.low_pending;
-    s_retained.buzzer_low_alerted = s_core.buzzer.low_alerted;
-    s_retained.buzzer_low_since_us = s_core.buzzer.low_since_us;
+    s_retained.buzzer_low_pending = s_core.warning.low_pending;
+    s_retained.buzzer_low_alerted = s_core.warning.low_alerted;
+    s_retained.buzzer_low_since_us = s_core.warning.low_since_us;
 }
 
 static void log_transitions(load_fsm_state_t previous_load,
-                            buzzer_fsm_state_t previous_buzzer,
                             ble_fsm_state_t previous_ble) {
     if (previous_load != s_core.load.state) {
         ESP_LOGI(TAG, "load %s -> %s",
                  load_fsm_state_name(previous_load),
                  load_fsm_state_name(s_core.load.state));
-    }
-    if (previous_buzzer != s_core.buzzer.state) {
-        ESP_LOGI(TAG, "buzzer %s -> %s op=%d",
-                 buzzer_fsm_state_name(previous_buzzer),
-                 buzzer_fsm_state_name(s_core.buzzer.state),
-                 (int)s_core.buzzer.operation);
     }
     if (previous_ble != s_core.ble.state) {
         ESP_LOGI(TAG, "ble %s -> %s",
@@ -336,16 +329,6 @@ static void apply_commands_locked(const runtime_command_list_t *commands,
 
     for (uint8_t i = 0; i < commands->count; ++i) {
         const runtime_command_t *command = &commands->items[i];
-        runtime_event_t follow_event;
-
-        if (runtime_core_command_event(command, &follow_event)) {
-            follow_event.timestamp_us = now_us;
-            if (follow_up_count < RUNTIME_COMMAND_MAX) {
-                follow_up[follow_up_count++] = follow_event;
-            }
-            continue;
-        }
-
         if (command->kind == RCMD_BLE_START &&
             !fsm_is_paired() && !pair_mode_is_active()) {
             if (!pair_mode_activate()) {
@@ -365,6 +348,7 @@ static void apply_commands_locked(const runtime_command_list_t *commands,
                      (int)command->kind, (unsigned)command->operation_id);
             runtime_event_t failed = runtime_event_make(
                 RTEVT_ACTION_FAILED, now_us);
+            failed.monotonic_timestamp_us = esp_timer_get_time();
             failed.command_kind = (int32_t)command->kind;
             failed.operation_id = command->operation_id;
             failed.request_id = command->request_id;
@@ -378,8 +362,7 @@ static void apply_commands_locked(const runtime_command_list_t *commands,
         }
     }
 
-    /* Dispatcher-level commands become events only after all hardware
-     * commands for the current event have been submitted. */
+    /* Report submission failures after submitting the remaining actions. */
     for (uint8_t i = 0; i < follow_up_count; ++i) {
         process_event_locked(&follow_up[i]);
     }
@@ -389,6 +372,7 @@ static void process_event_locked(const runtime_event_t *event) {
     int64_t now_us = event->timestamp_us > 0 ? event->timestamp_us
                                              : wall_time_us();
 
+    int64_t monotonic_now_us = esp_timer_get_time();
     if (event->kind == RTEVT_REED_PULSE) {
         bool confirmed = reed_detector_pulse(
             &s_reed_detector, event->operation_id,
@@ -441,12 +425,8 @@ static void process_event_locked(const runtime_event_t *event) {
         }
     } else if (event->kind == RTEVT_INA_SAMPLE_OK ||
                event->kind == RTEVT_INA_SAMPLE_FAILED) {
-        /* Only expose a startup/shutdown reading that still belongs to the
-         * Buzzer's current measurement request. */
         bool accepted =
-            (s_core.buzzer.state == BUZZER_FSM_MEASURING &&
-             event->request_id != 0 &&
-             event->request_id == s_core.buzzer.request_id) ||
+            runtime_measurement_matches(&s_core, event, monotonic_now_us) ||
             (s_core.load.state == LOAD_FSM_NEED_CHARGING &&
              s_core.load.charging_measure_pending &&
              event->context == MEASURE_NEED_CHARGING &&
@@ -469,15 +449,11 @@ static void process_event_locked(const runtime_event_t *event) {
     refresh_configs();
 
     load_fsm_state_t previous_load = s_core.load.state;
-    buzzer_fsm_state_t previous_buzzer = s_core.buzzer.state;
     ble_fsm_state_t previous_ble = s_core.ble.state;
 
     runtime_command_list_t commands;
     runtime_command_list_init(&commands);
-    int64_t ble_now_us = event->monotonic_timestamp_us > 0
-                             ? event->monotonic_timestamp_us
-                             : esp_timer_get_time();
-    runtime_core_step(&s_core, event, ble_now_us, &commands);
+    runtime_core_step(&s_core, event, monotonic_now_us, &commands);
     if (s_reed_detector.active &&
         s_core.load.state != LOAD_FSM_IDLE &&
         s_core.load.state != LOAD_FSM_NEED_CHARGING &&
@@ -488,7 +464,7 @@ static void process_event_locked(const runtime_event_t *event) {
         reed_irq_set_enabled(false, s_reed_detector.generation);
     }
 
-    log_transitions(previous_load, previous_buzzer, previous_ble);
+    log_transitions(previous_load, previous_ble);
 
     if (event->kind == RTEVT_SLEEP_ABORTED) {
         sleep_request_set(false);
@@ -537,13 +513,7 @@ static void handle_pair_button_locked(int64_t now_us) {
                  esp_err_to_name(config_err));
     }
 
-    s_core.buzzer.low_pending = false;
-    s_core.buzzer.low_alerted = false;
-    s_core.buzzer.low_since_us = 0;
-    s_retained.buzzer_low_pending = false;
-    s_retained.buzzer_low_alerted = false;
-    s_retained.buzzer_low_since_us = 0;
-
+    s_core.warning = (voltage_warning_t){0};
     trust_reset();
     if (!pair_mode_activate()) {
         ESP_LOGW(TAG, "pairing mode activation failed");
@@ -556,6 +526,17 @@ static void handle_pair_button_locked(int64_t now_us) {
     if (gpio_get_level(PAIR_BUTTON_GPIO) != PAIR_BUTTON_ACTIVE_LEVEL) {
         s_retained.reset_button_was_down = false;
     }
+}
+
+static void thermal_press_locked(int64_t now_us) {
+    runtime_event_t event = runtime_event_make(
+        RTEVT_THERMAL_BUTTON_PRESSED, now_us);
+    load_runtime_snapshot_t snapshot;
+    load_runtime_get_snapshot(&snapshot);
+    event.voltage_v = s_retained.ina_voltage_valid
+                          ? s_retained.ina_voltage_v
+                          : snapshot.voltage_v;
+    process_event_locked(&event);
 }
 
 static void periodic_cycle_locked(int64_t now_us) {
@@ -585,16 +566,7 @@ static void periodic_cycle_locked(int64_t now_us) {
         ESP_LOGW(TAG, "button LED set failed: %s", esp_err_to_name(led_err));
     }
 
-    if (pressed) {
-        runtime_event_t event = runtime_event_make(
-            RTEVT_THERMAL_BUTTON_PRESSED, now_us);
-        load_runtime_snapshot_t snapshot;
-        load_runtime_get_snapshot(&snapshot);
-        event.voltage_v = s_retained.ina_voltage_valid
-                              ? s_retained.ina_voltage_v
-                              : snapshot.voltage_v;
-        process_event_locked(&event);
-    }
+    if (pressed) thermal_press_locked(now_us);
 
     if (!s_periodic_pending) {
         runtime_command_t request = runtime_command_make(RCMD_INA_REQUEST, 0);
@@ -700,6 +672,7 @@ void load_runtime_init(void) {
     bool restored_charging = s_retained.charging;
     esp_err_t output_err = load_output_restore(
         restored_charging ? s_retained.charging_output_on : restored_working);
+    s_output_ready = output_err == ESP_OK;
     if (output_err != ESP_OK) {
         ESP_LOGE(TAG, "load output restore failed: %s",
                  esp_err_to_name(output_err));
@@ -709,16 +682,6 @@ void load_runtime_init(void) {
         restored_charging = false;
     }
 
-    const gpio_config_t buzzer = {
-        .pin_bit_mask = 1ULL << GPIO_NUM_0,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    ESP_ERROR_CHECK(gpio_config(&buzzer));
-    ESP_ERROR_CHECK(gpio_set_level(GPIO_NUM_0, 0));
-
     const gpio_config_t led = {
         .pin_bit_mask = 1ULL << BUTTON_LED_GPIO,
         .mode = GPIO_MODE_OUTPUT,
@@ -726,9 +689,10 @@ void load_runtime_init(void) {
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    ESP_ERROR_CHECK(gpio_config(&led));
-    ESP_ERROR_CHECK(gpio_set_level(
-        BUTTON_LED_GPIO, s_retained.load.button_was_pressed ? 1 : 0));
+    require_boot_ok(gpio_config(&led), "button LED configuration");
+    require_boot_ok(gpio_set_level(BUTTON_LED_GPIO,
+                                   s_retained.load.button_was_pressed ? 1 : 0),
+                    "button LED level");
 
     bool reed_pin_ready =
         GPIO_IS_VALID_GPIO(BOARD_REED_SWITCH_GPIO) &&
@@ -750,13 +714,13 @@ void load_runtime_init(void) {
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_NEGEDGE,
     };
-    ESP_ERROR_CHECK(gpio_config(&pair_button));
+    require_boot_ok(gpio_config(&pair_button), "pair button configuration");
     esp_err_t isr_err = gpio_install_isr_service(0);
-    if (isr_err != ESP_OK && isr_err != ESP_ERR_INVALID_STATE) {
-        ESP_ERROR_CHECK(isr_err);
+    if (isr_err != ESP_ERR_INVALID_STATE) {
+        require_boot_ok(isr_err, "GPIO ISR service");
     }
-    ESP_ERROR_CHECK(gpio_isr_handler_add(PAIR_BUTTON_GPIO, pair_button_isr,
-                                         NULL));
+    require_boot_ok(gpio_isr_handler_add(PAIR_BUTTON_GPIO, pair_button_isr, NULL),
+                    "pair button ISR");
     if (reed_pin_ready) {
         const gpio_config_t reed_input = {
             .pin_bit_mask = 1ULL << BOARD_REED_SWITCH_GPIO,
@@ -789,7 +753,7 @@ void load_runtime_init(void) {
 
     if (!event_bus_init() || !action_executor_init()) {
         ESP_LOGE(TAG, "runtime infrastructure initialization failed");
-        ESP_ERROR_CHECK(ESP_FAIL);
+        abort();
     }
 
     runtime_core_init(
@@ -799,6 +763,7 @@ void load_runtime_init(void) {
         s_retained.load.low_current_since_us,
         s_retained.buzzer_low_pending, s_retained.buzzer_low_alerted,
         s_retained.buzzer_low_since_us);
+    buzzer_init_or_abort(&s_core.buzzer);
     load_fsm_restore_charging_confirmation(
         &s_core.load, s_retained.charging_low_pending,
         s_retained.charging_low_since_us);
@@ -841,6 +806,8 @@ void load_runtime_init(void) {
 
 void load_runtime_task(void *arg) {
     (void)arg;
+    bool first_pass = true;
+    const esp_reset_reason_t reset = esp_reset_reason();
 
     for (;;) {
         if (!event_bus_lock_dispatch(DISPATCH_LOCK_TIMEOUT_MS)) {
@@ -850,6 +817,10 @@ void load_runtime_task(void *arg) {
             continue;
         }
 
+        if (runtime_take_poweron(&first_pass, reset, s_output_ready,
+                                 s_core.load.state)) {
+            thermal_press_locked(wall_time_us());
+        }
         if (event_bus_delivery_faulted() && !s_event_bus_fault_reported) {
             s_event_bus_fault_reported = true;
             ESP_LOGW(TAG, "event bus dropped an event; deadlines remain active");
@@ -887,9 +858,10 @@ void load_runtime_get_power_snapshot(power_snapshot_t *out) {
 
     out->ble_state = s_core.ble.state;
     out->load_state = s_core.load.state;
-    out->buzzer_state = s_core.buzzer.state;
+    out->buzzer_state = buzzer_fsm_state(&s_core.buzzer);
     out->charging_sleepable = load_fsm_charging_sleepable(&s_core.load);
-    out->action_pending = action_executor_pending() > 0 || s_periodic_pending;
+    out->action_pending = action_executor_pending() > 0 || s_periodic_pending ||
+                          s_core.startup.request_id || s_core.shutdown.request_id;
     out->event_pending = event_bus_pending() > 0;
     out->critical_pending = pair_button_irq_pending() ||
                             s_boot_measurement_pending ||
@@ -913,10 +885,10 @@ bool load_runtime_prepare_sleep(void) {
         s_core.load.state == LOAD_FSM_ERROR ||
         (s_core.load.state == LOAD_FSM_NEED_CHARGING &&
          !load_fsm_charging_sleepable(&s_core.load)) ||
-        s_periodic_pending ||
+        s_periodic_pending || s_core.startup.request_id || s_core.shutdown.request_id ||
         s_reed_detector.active || s_reed_publication_pending ||
         s_reed_publication_fault ||
-        s_core.buzzer.state != BUZZER_FSM_IDLE ||
+        buzzer_fsm_state(&s_core.buzzer) != BUZZER_FSM_IDLE ||
         event_bus_pending() != 0 || action_executor_pending() != 0 ||
         event_bus_sleep_abort_requested()) {
         ESP_LOGW(TAG, "sleep aborted: runtime state changed");
@@ -948,7 +920,6 @@ bool load_runtime_prepare_sleep(void) {
         return false;
     }
 
-    (void)gpio_set_level(GPIO_NUM_0, 0);
     if (event_bus_pending() != 0 || event_bus_sleep_abort_requested() ||
         pair_button_irq_pending() ||
         gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL) {

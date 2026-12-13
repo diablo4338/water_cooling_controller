@@ -14,4 +14,6 @@ i2c_master_bus_handle_t shared_i2c_bus_get_handle(void);
 bool shared_i2c_bus_lock(TickType_t timeout_ticks);
 void shared_i2c_bus_unlock(void);
 
+esp_err_t shared_i2c_bus_init(void);
+
 #endif
