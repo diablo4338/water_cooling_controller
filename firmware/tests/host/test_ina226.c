@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,6 +15,12 @@ static unsigned s_fail_register_count;
 static unsigned s_reset_count;
 static unsigned s_lock_count;
 static unsigned s_transfer_count;
+static uint16_t registers[8];
+static unsigned config_writes, triggers, fail_transfer, corrupt_transfer;
+static bool fail_lock, converting;
+void test_runtime_sleep(void);
+void sleep_config_read(void);
+static bool runtime_test;
 
 void vTaskDelay(TickType_t ticks) {
     s_elapsed_ms += ticks;
@@ -26,7 +33,7 @@ i2c_master_bus_handle_t shared_i2c_bus_get_handle(void) {
 bool shared_i2c_bus_lock(TickType_t timeout_ticks) {
     ++s_lock_count;
     s_elapsed_ms += timeout_ticks;
-    return true;
+    return !fail_lock;
 }
 
 void shared_i2c_bus_unlock(void) {}
@@ -44,9 +51,19 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device,
                               const uint8_t *data, size_t size,
                               int timeout_ms) {
     (void)device;
-    (void)data;
-    (void)size;
-    ++s_transfer_count;
+    assert(size == 3 && data[0] < 8);
+    if (++s_transfer_count == fail_transfer) return ESP_FAIL;
+    uint16_t value = ((uint16_t)data[1] << 8) | data[2];
+    if (data[0] == REG_CONFIG) {
+        ++config_writes;
+        assert((value & 7) == 0 || value == 0x45FB);
+        converting = value == 0x45FB;
+        if (converting) {
+            ++triggers;
+            registers[REG_MASK_ENABLE] &= ~(1U << 3);
+        }
+    }
+    registers[data[0]] = value;
     s_elapsed_ms += (uint64_t)timeout_ms;
     return ESP_OK;
 }
@@ -57,24 +74,31 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device,
                                       size_t read_size, int timeout_ms) {
     (void)device;
     (void)write_size;
-    ++s_transfer_count;
+    if (runtime_test && write_data[0] == REG_CONFIG) sleep_config_read();
+    if (++s_transfer_count == fail_transfer) return ESP_FAIL;
     s_elapsed_ms += (uint64_t)timeout_ms;
     uint8_t reg = write_data[0];
     if (reg == REG_MASK_ENABLE) {
         ++s_mask_reads;
         if (s_mask_reads == s_fail_mask_read) return ESP_ERR_TIMEOUT;
-        if (s_ready_poll != 0U &&
+        if (converting && s_ready_poll != 0U &&
             s_mask_reads == s_ready_poll + 1U) {
-            read_data[0] = 0;
-            read_data[1] = 1U << 3;
-            return ESP_OK;
+            converting = false;
+            registers[REG_MASK_ENABLE] |= 1U << 3;
+            registers[REG_BUS_VOLTAGE] = 1000 + triggers;
+            registers[REG_CURRENT] = 200 + triggers;
         }
     }
     if (reg == s_fail_register && s_fail_register_count > 0U) {
         --s_fail_register_count;
         return ESP_ERR_TIMEOUT;
     }
-    memset(read_data, 0, read_size);
+    assert(reg < 8 && read_size == 2);
+    uint16_t value = registers[reg];
+    if (reg == REG_MASK_ENABLE) registers[reg] &= ~(1U << 3);
+    if (s_transfer_count == corrupt_transfer) value ^= 0x0200;
+    read_data[0] = value >> 8;
+    read_data[1] = value;
     return ESP_OK;
 }
 
@@ -85,7 +109,82 @@ esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t bus) {
     return ESP_OK;
 }
 
-int main(void) {
+static void check_sample(bool reinit) {
+    ina226_sample_t sample;
+    unsigned before = s_transfer_count, prev = triggers;
+    /* A stale ready bit must not cause the previous sample to be returned. */
+    registers[REG_MASK_ENABLE] = 1U << 3;
+    s_mask_reads = reinit ? 0 : 1;
+    s_ready_poll = 2;
+    assert(ina226_get_single_sample(&sample));
+    assert(!ina226_has_error() && !converting && triggers == prev + 1);
+    assert(registers[REG_CONFIG] == 0x45FB && registers[REG_CALIBRATION] == 2179);
+    assert(sample.valid && sample.bus_raw == 1000 + triggers);
+    assert(sample.current_raw == (int16_t)(200 + triggers));
+    /* One trigger, two polls, two data reads. Only init adds 3 write/read pairs. */
+    assert(s_transfer_count - before == (reinit ? 11U : 5U));
+}
+
+static void test_sleep_modes(void) {
+    registers[REG_CONFIG] = 0x4127;
+    assert(ina226_shutdown() == ESP_OK);
+    assert(s_transfer_count == 3 && registers[REG_CONFIG] == 0x4120);
+    assert(!triggers && !registers[REG_CALIBRATION]);
+    assert(ina226_shutdown() == ESP_OK && s_transfer_count == 4 && config_writes == 1);
+    assert(ina226_init() && registers[REG_CONFIG] == 0x45F8 && !triggers);
+    check_sample(false);
+    check_sample(false);
+    assert(ina226_shutdown() == ESP_OK && registers[REG_CONFIG] == 0x45F8);
+    check_sample(false);
+    registers[REG_CONFIG] = 0x5ADC;
+    assert(ina226_shutdown() == ESP_OK && registers[REG_CONFIG] == 0x5AD8);
+
+    for (unsigned i = 1; i <= 3; ++i) {
+        registers[REG_CONFIG] = 0x45FB;
+        fail_transfer = s_transfer_count + i;
+        assert(ina226_shutdown() == ESP_FAIL && s_transfer_count == fail_transfer);
+        assert(ina226_has_error() && !s_reset_count);
+        assert(ina226_shutdown() == ESP_OK && ina226_has_error());
+        check_sample(true);
+    }
+    corrupt_transfer = s_transfer_count + 3;
+    assert(ina226_shutdown() == ESP_FAIL && ina226_has_error());
+    assert(s_transfer_count == corrupt_transfer);
+    check_sample(true);
+    fail_lock = true;
+    unsigned before = s_transfer_count;
+    assert(ina226_shutdown() == ESP_ERR_TIMEOUT && ina226_has_error());
+    assert(s_transfer_count == before);
+    fail_lock = false;
+    registers[REG_CONFIG] = 0xC5FF;
+    assert(ina226_shutdown() == ESP_ERR_INVALID_STATE && s_transfer_count == before + 1);
+    assert(!s_reset_count);
+    check_sample(true);
+    puts("INA226 shutdown, triggered conversions and recovery passed");
+}
+
+void run_sleep_attempt(void (*attempt)(void), bool fail, unsigned expected_transfers) {
+    unsigned before = s_transfer_count;
+    if (fail) fail_transfer = before + 1;
+    runtime_test = true;
+    attempt();
+    runtime_test = false;
+    assert(s_transfer_count == before + expected_transfers);
+    assert(ina226_has_error() == fail && !s_reset_count);
+    if (expected_transfers && !fail) assert((registers[REG_CONFIG] & 7) == 0);
+    check_sample(fail || !triggers);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "runtime")) {
+        registers[REG_CONFIG] = 0x4127;
+        test_runtime_sleep();
+        return EXIT_SUCCESS;
+    }
+    if (argc == 2 && !strcmp(argv[1], "sleep")) {
+        test_sleep_modes();
+        return EXIT_SUCCESS;
+    }
     ina226_sample_t sample;
     esp_err_t error = ESP_FAIL;
 

@@ -873,6 +873,20 @@ void load_runtime_get_power_snapshot(power_snapshot_t *out) {
                                   s_reed_publication_pending;
 }
 
+static int64_t sleep_wake_time_us(int64_t now_us, uint16_t interval_ms) {
+    int64_t wake_us = now_us + (int64_t)interval_ms * 1000LL;
+    if (s_core.load.state == LOAD_FSM_NEED_CHARGING && s_next_periodic_us < wake_us) {
+        wake_us = s_next_periodic_us;
+    }
+    return power_manager_next_wake(&s_core.load, now_us, wake_us);
+}
+
+static bool sleep_cancelled(void) {
+    return event_bus_pending() != 0 || event_bus_sleep_abort_requested() ||
+           pair_button_irq_pending() ||
+           gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL;
+}
+
 bool load_runtime_prepare_sleep(void) {
     if (gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL ||
         pair_button_irq_pending()) {
@@ -899,15 +913,20 @@ bool load_runtime_prepare_sleep(void) {
     runtime_config_t config;
     runtime_config_get(&config);
     int64_t now_us = wall_time_us();
-    int64_t wake_us = now_us + (int64_t)config.deep_sleep_ms * 1000LL;
-    if (s_core.load.state == LOAD_FSM_NEED_CHARGING) {
-        if (s_next_periodic_us < wake_us) wake_us = s_next_periodic_us;
+    if (sleep_wake_time_us(now_us, config.deep_sleep_ms) <= now_us) return false;
+
+    /* The executor serializes this with all samples under the sleep gate. */
+    esp_err_t err = ina226_shutdown();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "INA226 shutdown unconfirmed: %s", esp_err_to_name(err));
     }
-    wake_us = power_manager_next_wake(&s_core.load, now_us, wake_us);
+    if (sleep_cancelled()) return false;
+    now_us = wall_time_us();
+    int64_t wake_us = sleep_wake_time_us(now_us, config.deep_sleep_ms);
     if (wake_us <= now_us) return false; /* Dispatch overdue work first. */
     update_retained_from_core();
     uint64_t sleep_us = (uint64_t)(wake_us - now_us);
-    esp_err_t err = esp_sleep_enable_timer_wakeup(sleep_us);
+    err = esp_sleep_enable_timer_wakeup(sleep_us);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "timer wakeup config failed: %s",
                  esp_err_to_name(err));
@@ -921,9 +940,7 @@ bool load_runtime_prepare_sleep(void) {
         return false;
     }
 
-    if (event_bus_pending() != 0 || event_bus_sleep_abort_requested() ||
-        pair_button_irq_pending() ||
-        gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL) {
+    if (sleep_cancelled()) {
         ESP_LOGW(TAG, "sleep aborted: event arrived during final preparation");
         (void)load_output_restore(s_core.load.output_on);
         return false;

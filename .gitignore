@@ -26,6 +26,15 @@ firmware/build/
 firmware/build-tests/
 firmware/managed_components/
 firmware/tests/host/test_runtime_fsm
+firmware/tests/host/test_action_executor
+firmware/tests/host/test_ble_lifecycle
+firmware/tests/host/test_boot
+firmware/tests/host/test_buzzer_init
+firmware/tests/host/test_event_bus
+firmware/tests/host/test_ina226
+firmware/tests/host/test_load_charging
+firmware/tests/host/test_reed_detector
+firmware/tests/host/test_runtime_config
 firmware/sdkconfig.old
 
 pcwcc/build/

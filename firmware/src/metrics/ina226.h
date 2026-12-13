@@ -31,7 +31,10 @@ typedef struct {
 } ina226_sample_t;
 
 bool ina226_init(void);
+/* Serialized with measurements by the action executor. Safe before init. */
+esp_err_t ina226_shutdown(void);
 bool ina226_has_error(void);
+/* Reads the last register values without triggering a fresh conversion. */
 bool ina226_get_sample(ina226_sample_t *out);
 /* Reads one internally averaged shunt+bus result. */
 bool ina226_get_single_sample(ina226_sample_t *out);

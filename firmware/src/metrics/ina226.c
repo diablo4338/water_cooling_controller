@@ -8,7 +8,10 @@
 
 static const char *INA_TAG = "ina226";
 
-#define INA226_CONFIG_VALUE      0x45FF
+#define INA226_CONFIG_SHUTDOWN   0x45F8U
+#define INA226_CONFIG_TRIGGERED  (INA226_CONFIG_SHUTDOWN | 0x0003U)
+#define INA226_MODE_MASK         0x0007U
+#define INA226_RESET_BIT         0x8000U
 #define INA226_I2C_TIMEOUT_MS    100
 /* MASK/ENABLE configuration: SOL..CNVR (15:10), APOL (1), LEN (0).
  * AFF, CVRF and OVF (4:2) are status flags; bits 9:5 are reserved. */
@@ -83,12 +86,12 @@ static bool ina226_verify_reg(uint8_t reg, uint16_t expected, const char *name) 
 }
 
 static bool ina226_configure_device(void) {
-    esp_err_t err = ina226_write_reg(REG_CONFIG, INA226_CONFIG_VALUE);
+    esp_err_t err = ina226_write_reg(REG_CONFIG, INA226_CONFIG_SHUTDOWN);
     if (err != ESP_OK) {
         ina226_recover("write config", err);
         return false;
     }
-    if (!ina226_verify_reg(REG_CONFIG, INA226_CONFIG_VALUE, "config")) return false;
+    if (!ina226_verify_reg(REG_CONFIG, INA226_CONFIG_SHUTDOWN, "config")) return false;
 
     err = ina226_write_reg(REG_CALIBRATION, CAL_VALUE);
     if (err != ESP_OK) {
@@ -107,18 +110,12 @@ static bool ina226_configure_device(void) {
     return true;
 }
 
-bool ina226_init(void) {
-    if (s_started && !s_ina_error && s_i2c_dev != NULL) return true;
-
-    if (s_started) {
-        ESP_LOGW(INA_TAG, "reinitializing after INA/I2C error");
-    }
-
+static esp_err_t ina226_attach(void) {
     s_i2c_bus = shared_i2c_bus_get_handle();
     if (s_i2c_bus == NULL) {
         ESP_LOGW(INA_TAG, "shared i2c bus is not initialized");
         s_ina_error = true;
-        return false;
+        return ESP_ERR_INVALID_STATE;
     }
 
     if (!s_i2c_dev) {
@@ -134,18 +131,58 @@ bool ina226_init(void) {
         if (!shared_i2c_bus_lock(pdMS_TO_TICKS(INA226_I2C_TIMEOUT_MS))) {
             ESP_LOGW(INA_TAG, "i2c add device lock timeout");
             s_ina_error = true;
-            return false;
+            return ESP_ERR_TIMEOUT;
         }
         esp_err_t err = i2c_master_bus_add_device(s_i2c_bus, &dev_cfg, &s_i2c_dev);
         shared_i2c_bus_unlock();
         if (err != ESP_OK) {
             ESP_LOGW(INA_TAG, "i2c add device err=%s", esp_err_to_name(err));
             s_ina_error = true;
-            return false;
+            return err;
         }
         s_i2c_inited = true;
     }
+    return ESP_OK;
+}
 
+esp_err_t ina226_shutdown(void) {
+    esp_err_t err = ina226_attach();
+    if (err != ESP_OK) return err;
+
+    uint16_t config;
+    err = ina226_read_reg(REG_CONFIG, &config);
+    if (err != ESP_OK) goto failed;
+    if (!(config & INA226_MODE_MASK)) return ESP_OK;
+    /* Never echo an unexpected reset bit back to the device. */
+    if (config & INA226_RESET_BIT) {
+        err = ESP_ERR_INVALID_STATE;
+        goto failed;
+    }
+
+    uint16_t target = config & ~INA226_MODE_MASK;
+    err = ina226_write_reg(REG_CONFIG, target);
+    if (err != ESP_OK) goto failed;
+    err = ina226_read_reg(REG_CONFIG, &config);
+    if (err != ESP_OK) goto failed;
+    if (config == target) return ESP_OK;
+    ESP_LOGW(INA_TAG, "shutdown mismatch wrote=0x%04X read=0x%04X", target, config);
+    err = ESP_FAIL;
+
+failed:
+    /* A failed sleep preparation must not reset the shared I2C bus.
+     * Leave any previous fault latched until full initialization succeeds. */
+    s_ina_error = true;
+    return err;
+}
+
+bool ina226_init(void) {
+    if (s_started && !s_ina_error && s_i2c_dev != NULL) return true;
+
+    if (s_started) {
+        ESP_LOGW(INA_TAG, "reinitializing after INA/I2C error");
+    }
+
+    if (ina226_attach() != ESP_OK) return false;
     if (!ina226_configure_device()) return false;
 
     s_started = true;
@@ -200,7 +237,7 @@ bool ina226_get_single_sample_ex(ina226_sample_t *out, esp_err_t *error) {
         return false;
     }
     uint16_t status = 0;
-    esp_err_t err = ina226_write_reg(REG_CONFIG, INA226_CONFIG_VALUE);
+    esp_err_t err = ina226_write_reg(REG_CONFIG, INA226_CONFIG_TRIGGERED);
     if (err != ESP_OK) {
         ina226_recover("start conversion", err);
         if (error) *error = err;

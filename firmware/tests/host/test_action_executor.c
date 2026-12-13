@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,11 @@ static runtime_event_t events[32];
 static size_t event_count;
 static bool event_publish_result = true;
 static size_t sleep_attempt_finished_count;
+static bool dispatch_locked, gate, deny_lock, deny_gate, abort_sleep;
+static unsigned preparations, samples;
+static jmp_buf actions_done;
+static bool timeout_during_sample;
+static power_sleep_block_reason_t block_reason = POWER_BLOCK_ACTION;
 static int failures;
 
 #define CHECK(condition)                                                       \
@@ -81,6 +87,7 @@ BaseType_t xQueueSendFromISR(QueueHandle_t queue, const void *item,
 BaseType_t xQueueReceive(QueueHandle_t handle, void *item, TickType_t wait) {
     (void)wait;
     struct host_queue *queue = handle;
+    if (timeout_during_sample && queue && !queue->count) longjmp(actions_done, 1);
     if (!queue || queue->count == 0U) return pdFALSE;
     memcpy(item, queue->items + queue->head * queue->item_size,
            queue->item_size);
@@ -184,20 +191,41 @@ bool event_bus_publish_isr(const runtime_event_t *event) {
 
 bool event_bus_lock_dispatch(uint32_t timeout_ms) {
     (void)timeout_ms;
-    return true;
+    CHECK(!dispatch_locked);
+    dispatch_locked = !deny_lock;
+    return dispatch_locked;
 }
 
-void event_bus_unlock_dispatch(void) {}
-bool event_bus_begin_sleep_gate(void) { return true; }
-void event_bus_cancel_sleep_gate(void) {}
-bool event_bus_sleep_abort_requested(void) { return false; }
+void event_bus_unlock_dispatch(void) {
+    CHECK(dispatch_locked && !gate);
+    dispatch_locked = false;
+}
+bool event_bus_begin_sleep_gate(void) {
+    CHECK(dispatch_locked && !gate);
+    gate = !deny_gate;
+    return gate;
+}
+void event_bus_cancel_sleep_gate(void) { CHECK(gate); gate = false; }
+bool event_bus_sleep_abort_requested(void) { return abort_sleep; }
 size_t event_bus_pending(void) { return 0; }
 void load_runtime_get_power_snapshot(power_snapshot_t *out) { memset(out, 0, sizeof(*out)); }
-bool load_runtime_prepare_sleep(void) { return false; }
+bool load_runtime_prepare_sleep(void) {
+    CHECK(dispatch_locked && gate && !action_executor_pending());
+    ++preparations;
+    return false;
+}
 void load_runtime_sleep_attempt_finished(void) {
     ++sleep_attempt_finished_count;
 }
 bool ina226_get_single_sample_ex(ina226_sample_t *sample, esp_err_t *error) {
+    CHECK(!gate);
+    if (timeout_during_sample) {
+        CHECK(s_measure_timer->active);
+        s_measure_timer->active = false;
+        s_measure_timer->callback(s_measure_timer->arg);
+        CHECK(action_executor_pending() == 1 && !gate);
+    }
+    ++samples;
     (void)sample;
     *error = ESP_FAIL;
     return false;
@@ -220,7 +248,7 @@ const char *power_manager_block_reason_name(power_sleep_block_reason_t reason) {
 power_sleep_block_reason_t power_manager_sleep_block_reason(
     const power_snapshot_t *snapshot) {
     (void)snapshot;
-    return POWER_BLOCK_ACTION;
+    return block_reason;
 }
 
 static void reset_events(void) {
@@ -414,6 +442,44 @@ int main(void) {
     execute_command(&sleep);
     CHECK(sleep_attempt_finished_count == sleep_finished_before + 1U);
     event_publish_result = true;
+    CHECK(!preparations);
+    block_reason = POWER_SLEEP_ALLOWED;
+    for (unsigned i = 0; i < 3; ++i) {
+        deny_lock = i == 0;
+        deny_gate = i == 1;
+        abort_sleep = i == 2;
+        execute_command(&sleep);
+        CHECK(!preparations && !gate && !dispatch_locked);
+    }
+    abort_sleep = false;
+    runtime_command_t measure = runtime_command_make(RCMD_INA_REQUEST, 99);
+    unsigned before = samples;
+    CHECK(action_executor_submit(&sleep));
+    CHECK(action_executor_submit(&measure));
+    execute_next();
+    CHECK(!preparations && !gate && !dispatch_locked);
+    CHECK(action_executor_submit(&sleep));
+    execute_next();
+    CHECK(samples == before + 1 && !preparations);
+    execute_next();
+    CHECK(preparations == 1 && !gate && !dispatch_locked);
+    CHECK(sleep_attempt_finished_count == sleep_finished_before + 6U);
+
+    /* A logical deadline cannot free the executor inside a synchronous read. */
+    reset_events();
+    measure.context = MEASURE_NEED_CHARGING;
+    measure.request_id = 123;
+    runtime_command_t timeout = measure;
+    timeout.kind = RCMD_START_MEASURE_TIMEOUT;
+    timeout.duration_ms = 100;
+    CHECK(action_executor_submit(&timeout));
+    CHECK(action_executor_submit(&measure));
+    timeout_during_sample = true;
+    if (!setjmp(actions_done)) action_executor_task(NULL);
+    timeout_during_sample = false;
+    CHECK(count_events(RTEVT_MEASURE_TIMEOUT, 99) == 1);
+    CHECK(count_events(RTEVT_INA_SAMPLE_FAILED, 99) == 1);
+    CHECK(!action_executor_pending() && preparations == 1);
 
     if (failures != 0) {
         fprintf(stderr, "%d action-executor assertions failed\n", failures);

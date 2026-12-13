@@ -185,6 +185,12 @@ int main(void) {
     CHECK(event_bus_receive(&received, 0));
     CHECK(received.request_id == 10U);
 
+    CHECK(event_bus_begin_sleep_gate());
+    CHECK(event_bus_publish(&during_sleep));
+    CHECK(event_bus_sleep_abort_requested());
+    event_bus_cancel_sleep_gate();
+    CHECK(event_bus_receive(&received, 0) && received.request_id == 10U);
+
     runtime_event_t queued_before_motion = event_with_id(11);
     runtime_event_t motion = runtime_event_make(RTEVT_WHEEL_MOTION_CONFIRMED, 0);
     motion.request_id = 12;
