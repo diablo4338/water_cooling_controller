@@ -819,7 +819,8 @@ void load_runtime_task(void *arg) {
 
         if (runtime_take_poweron(&first_pass, reset, s_output_ready,
                                  s_core.load.state)) {
-            thermal_press_locked(wall_time_us());
+            runtime_event_t power_on = runtime_event_make(RTEVT_POWER_ON, wall_time_us());
+            process_event_locked(&power_on);
         }
         if (event_bus_delivery_faulted() && !s_event_bus_fault_reported) {
             s_event_bus_fault_reported = true;

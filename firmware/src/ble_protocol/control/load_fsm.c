@@ -381,6 +381,7 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                 return;
             }
             /* fall through */
+        case RTEVT_POWER_ON:
         case RTEVT_THERMAL_BUTTON_PRESSED:
             if (fsm->state == LOAD_FSM_IDLE) {
                 begin_startup(fsm, now_us, commands);

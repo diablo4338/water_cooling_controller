@@ -148,6 +148,38 @@ static void test_boot_and_one_shot_start(void) {
     CHECK(runtime.core.ble.window_deadline_us == 63000000LL);
 }
 
+static void test_power_on_window(void) {
+    test_runtime_t runtime;
+    const int64_t start = 1234;
+    const int64_t deadline = start + CONNECT_WINDOW_US;
+    runtime_event_t boot = event(RTEVT_POWER_ON, 1700000000000000LL);
+    init_runtime(&runtime);
+    step(&runtime, boot, start);
+    CHECK(runtime.core.load.state == LOAD_FSM_STARTING);
+    CHECK(runtime.core.ble.state == BLE_FSM_STARTING);
+    CHECK(runtime.start_count == 1 && runtime.advertise_count == 0);
+    CHECK(runtime.core.ble.window_deadline_us == deadline);
+    runtime_event_t stale = event(RTEVT_BLE_READY, start + 1);
+    stale.operation_id = runtime.core.ble.operation_id + 1;
+    step(&runtime, stale, start + 1);
+    CHECK(runtime.advertise_count == 0);
+    sync_host(&runtime, start + 2);
+    sync_host(&runtime, start + 3);
+    CHECK(runtime.advertise_count == 1 && runtime.refresh_count == 0);
+    CHECK(runtime.core.ble.window_deadline_us == deadline);
+    CHECK(runtime.core.load.state == LOAD_FSM_STARTING);
+    press(&runtime, start + 4);
+    CHECK(runtime.core.ble.window_deadline_us == deadline + 4);
+    CHECK(runtime.start_count == 1 && runtime.refresh_count == 0);
+    step(&runtime, event(RTEVT_DEADLINE_CHECK, deadline + 4), deadline + 4);
+    CHECK(runtime.stop_count == 1);
+
+    init_runtime(&runtime);
+    step(&runtime, boot, start);
+    sync_host(&runtime, deadline);
+    CHECK(runtime.stop_count == 1 && runtime.advertise_count == 0);
+}
+
 static void test_sync_starts_advertising_and_press_extends_window(void) {
     test_runtime_t runtime;
     init_runtime(&runtime);
@@ -321,7 +353,7 @@ static void test_stop_failure_and_late_ack(void) {
 static void test_startup_failure_and_missing_sync_are_bounded(void) {
     test_runtime_t runtime;
     init_runtime(&runtime);
-    press(&runtime, 0);
+    step(&runtime, event(RTEVT_POWER_ON, 0), 0);
     press(&runtime, 59000000LL);
     step(&runtime, event(RTEVT_DEADLINE_CHECK, 60000000LL), 60000000LL);
     CHECK(runtime.core.ble.state == BLE_FSM_STARTING);
@@ -331,7 +363,7 @@ static void test_startup_failure_and_missing_sync_are_bounded(void) {
     CHECK(!ble_sleep_allowed(&runtime, LOAD_FSM_IDLE));
 
     init_runtime(&runtime);
-    press(&runtime, 0);
+    step(&runtime, event(RTEVT_POWER_ON, 0), 0);
     runtime_event_t failed = event(RTEVT_BLE_START_FAILED, 1000000LL);
     failed.operation_id = runtime.core.ble.operation_id;
     step(&runtime, failed, 1000000LL);
@@ -396,6 +428,7 @@ typedef struct {
 int main(void) {
     const test_case_t tests[] = {
         {"boot_and_one_shot_start", test_boot_and_one_shot_start},
+        {"power_on_window", test_power_on_window},
         {"sync_and_advertising_extension",
          test_sync_starts_advertising_and_press_extends_window},
         {"repeated_press_without_advertising_restart",

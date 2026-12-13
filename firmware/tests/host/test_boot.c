@@ -14,23 +14,38 @@
 #include "load_output.h"
 #include "runtime_config.h"
 
+/* Seed private RTC data and inspect button history without production hooks. */
+#include "load_runtime.c"
+
 #ifndef NDEBUG
 #error "Run boot failure tests with assertions disabled"
 #endif
 
 void app_main(void);
 enum failure {
-    NONE, ISR_ALREADY_INSTALLED, NVS, LED_CONFIG, LED_LEVEL, BUTTON_CONFIG,
+    NONE, ISR_ALREADY_INSTALLED, PAIRED, FULL_BUS, OUTPUT_FAIL, INVALID_RTC,
+    RESUME_WORKING, RESUME_CHARGING, SOFTWARE_RESET, NVS, LED_CONFIG, LED_LEVEL, BUTTON_CONFIG,
     ISR_SERVICE, ISR_HANDLER, EVENT_BUS, EXECUTOR, I2C, TERM_TIMER, PAIR_TIMER
 };
 static enum failure failure;
 static bool runtime_created;
 esp_timer_handle_t g_term_timer, g_pair_timer;
 
-esp_reset_reason_t esp_reset_reason(void) { return ESP_RST_POWERON; }
+static unsigned locks, passes, receives, starts, on, activations, power_events, presses;
+static bool locked, pairing;
+static int led;
+#define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "line %d: %s\n", __LINE__, #expr); _exit(3); } } while (0)
+
+esp_reset_reason_t esp_reset_reason(void) {
+    if (failure >= INVALID_RTC && failure <= RESUME_CHARGING) return ESP_RST_DEEPSLEEP;
+    return failure == SOFTWARE_RESET ? ESP_RST_SW : ESP_RST_POWERON;
+}
 esp_err_t nvs_flash_init(void) { return failure == NVS ? ESP_FAIL : ESP_OK; }
 esp_err_t shared_i2c_bus_init(void) { return failure == I2C ? ESP_FAIL : ESP_OK; }
-esp_err_t load_output_restore(bool enabled) { return ESP_OK; }
+esp_err_t load_output_restore(bool enabled) {
+    REQUIRE(enabled == (failure == RESUME_WORKING));
+    return failure == OUTPUT_FAIL ? ESP_FAIL : ESP_OK;
+}
 esp_err_t load_output_set(bool enabled) { return ESP_OK; }
 
 esp_err_t gpio_config(const gpio_config_t *config) {
@@ -42,6 +57,7 @@ esp_err_t gpio_config(const gpio_config_t *config) {
 }
 
 esp_err_t gpio_set_level(gpio_num_t pin, int level) {
+    if (pin == BUTTON_LED_GPIO) led = level;
     return failure == LED_LEVEL && pin == GPIO_NUM_1 ? ESP_FAIL : ESP_OK;
 }
 int gpio_get_level(gpio_num_t pin) { return 1; }
@@ -80,14 +96,89 @@ void pair_mode_init(void) {}
 void gap_init(void) {}
 void term_cb(void *arg) {}
 void pair_timeout_cb(void *arg) {}
-void __wrap_load_runtime_task(void *arg) {}
+void vTaskDelay(TickType_t ticks) { REQUIRE(locks == 1 && !locked && !power_events); }
+bool event_bus_lock_dispatch(uint32_t timeout_ms) {
+    REQUIRE(!locked);
+    locked = ++locks > 1;
+    return locked;
+}
+bool event_bus_delivery_faulted(void) { return failure == FULL_BUS; }
+size_t event_bus_pending(void) { return failure == FULL_BUS ? EVENT_BUS_DEPTH - receives : 0; }
+bool event_bus_publish(const runtime_event_t *event) { _exit(4); }
+bool event_bus_receive(runtime_event_t *event, uint32_t timeout_ms) {
+    REQUIRE(locked);
+    if (!receives) {
+        REQUIRE(power_events == (failure <= FULL_BUS));
+        REQUIRE(!presses && !led && !s_retained.load.button_was_pressed);
+        REQUIRE(!s_retained.load.temperature_count);
+        REQUIRE(on == power_events && starts == power_events);
+        REQUIRE(activations == (power_events && failure != PAIRED));
+        if (failure == RESUME_WORKING) REQUIRE(s_core.load.state == LOAD_FSM_WORKING);
+        if (failure == RESUME_CHARGING) REQUIRE(s_core.load.state == LOAD_FSM_NEED_CHARGING);
+        if (failure == INVALID_RTC) REQUIRE(s_core.load.state == LOAD_FSM_IDLE);
+    }
+    ++receives;
+    if (failure != FULL_BUS) return false;
+    *event = runtime_event_make(RTEVT_WHEEL_MOTION_CONFIRMED, wall_time_us());
+    return true;
+}
+void event_bus_unlock_dispatch(void) {
+    REQUIRE(locked);
+    locked = false;
+    if (++passes == 2) {
+        REQUIRE(locks == 3 && power_events == (failure <= FULL_BUS));
+        REQUIRE(on == power_events && starts == power_events);
+        REQUIRE(presses == (failure == NONE));
+        if (failure == NONE) REQUIRE(led && s_retained.load.button_was_pressed);
+        _exit(0);
+    }
+    if (failure == NONE) {
+        /* Supply a baseline for a real rising edge on the next poll. */
+        s_retained.load.temperature_count = 5;
+        s_next_periodic_us = 0;
+    }
+}
+void __real_runtime_core_step(runtime_core_t *, const runtime_event_t *, int64_t,
+                              runtime_command_list_t *);
+void __wrap_runtime_core_step(runtime_core_t *core, const runtime_event_t *event,
+                              int64_t now, runtime_command_list_t *commands) {
+    REQUIRE(locked);
+    if (event->kind == RTEVT_POWER_ON) {
+        REQUIRE(!receives && !passes && !power_events && !event->voltage_v);
+        ++power_events;
+    }
+    if (event->kind == RTEVT_THERMAL_BUTTON_PRESSED) {
+        REQUIRE(passes == 1 && led && s_retained.load.button_was_pressed);
+        ++presses;
+    }
+    __real_runtime_core_step(core, event, now, commands);
+}
+size_t action_executor_pending(void) { return 0; }
+bool action_executor_submit(const runtime_command_t *command) {
+    if (command->kind == RCMD_LOAD_OUTPUT_ON) ++on;
+    if (command->kind == RCMD_BLE_START) ++starts;
+    return true;
+}
+bool fsm_is_paired(void) { return failure == PAIRED; }
+bool pair_mode_is_active(void) { return pairing; }
+bool pair_mode_activate(void) { ++activations; pairing = true; return true; }
+void pair_mode_deactivate(void) { pairing = false; }
+uint32_t pair_mode_deadline_ms(void) { return 0; }
+void trust_reset(void) { _exit(5); }
+esp_err_t runtime_config_reset_defaults(void) { return ESP_OK; }
+bool gap_take_pending_disconnect(runtime_event_t *out) { return false; }
+void gap_publish_metrics(void) {}
+bool ads1115_init(void) { return failure == NONE && passes == 1; }
+bool ads1115_read_raw(uint8_t channel, int16_t *raw) { *raw = 1000; return true; }
+float ads1115_raw_to_temp(int16_t raw) { return 25; }
 
 BaseType_t xTaskCreate(void (*task)(void *), const char *name, uint32_t stack,
                        void *arg, UBaseType_t priority, void *handle) {
-    if (strcmp(name, "runtime") || runtime_created || failure > ISR_ALREADY_INSTALLED)
+    if (strcmp(name, "runtime") || runtime_created || failure >= NVS)
         _exit(2);
     runtime_created = true;
-    return pdPASS;
+    task(arg);
+    _exit(6);
 }
 
 int main(void) {
@@ -96,12 +187,18 @@ int main(void) {
     for (failure = NONE; failure <= PAIR_TIMER; ++failure) {
         pid_t pid = fork();
         if (!pid) {
+            if (failure == RESUME_WORKING || failure == RESUME_CHARGING) {
+                s_retained.magic = RETAINED_MAGIC;
+                s_retained.load.mode = failure == RESUME_WORKING ? LOAD_WORKING : LOAD_IDLE;
+                s_retained.charging = failure == RESUME_CHARGING;
+                s_retained.charging_phase_us = s_retained.charging_end_us = INT64_MAX;
+            }
             app_main();
-            _exit(runtime_created ? 0 : 1);
+            _exit(1);
         }
         int status;
         if (pid < 0 || waitpid(pid, &status, 0) != pid) return EXIT_FAILURE;
-        bool passed = failure <= ISR_ALREADY_INSTALLED
+        bool passed = failure < NVS
             ? WIFEXITED(status) && WEXITSTATUS(status) == 0
             : WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
         if (!passed) {
@@ -109,6 +206,6 @@ int main(void) {
             return EXIT_FAILURE;
         }
     }
-    puts("Boot: 13 NDEBUG cases passed");
+    printf("Boot: %d NDEBUG cases passed\n", PAIR_TIMER + 1);
     return EXIT_SUCCESS;
 }

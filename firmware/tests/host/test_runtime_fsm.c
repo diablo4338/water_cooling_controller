@@ -308,9 +308,10 @@ static void test_load_gpio_failure_handling(void) {
     memset(&mock, 0, sizeof(mock));
     init_core(&core, false, true);
 
-    step(&core, &mock, make_event(RTEVT_THERMAL_BUTTON_PRESSED, 0), 0);
+    step(&core, &mock, make_event(RTEVT_POWER_ON, 0), 0);
     uint32_t start_op = mock.last_load_on_op;
     step(&core, &mock, load_failed_event(true, start_op, 100), 100);
+    CHECK_INT(mock.ble_start_count, 1);
     CHECK_INT(core.load.state, LOAD_FSM_ERROR);
     CHECK(!core.load.output_on);
     CHECK_INT(core.buzzer.state, BUZZER_FSM_IDLE);
@@ -862,7 +863,7 @@ static void test_lost_load_on_ack_recovers_by_gpio_readback(void) {
     memset(&mock, 0, sizeof(mock));
     init_core(&core, false, true);
 
-    step(&core, &mock, make_event(RTEVT_THERMAL_BUTTON_PRESSED, 0), 0);
+    step(&core, &mock, make_event(RTEVT_POWER_ON, 0), 0);
     uint32_t operation_id = core.load.operation_id;
     step(&core, &mock, make_event(RTEVT_DEADLINE_CHECK, 1000000), 1000000);
     CHECK_INT(count_command(&mock, RCMD_LOAD_OUTPUT_VERIFY, operation_id), 1);
@@ -1087,16 +1088,23 @@ static void test_poweron_and_startup(void) {
     bool first = true;
     CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, false, LOAD_FSM_IDLE));
     CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, LOAD_FSM_IDLE));
-    first = true;
-    CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, LOAD_FSM_WORKING));
+    for (load_fsm_state_t state = LOAD_FSM_STARTING; state <= LOAD_FSM_NEED_CHARGING; ++state) {
+        first = true;
+        CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, state));
+        CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, LOAD_FSM_IDLE));
+    }
 
     for (int source = 0; source < 3; ++source) {
         runtime_core_t c;
         mock_t m = {0};
         init_core(&c, false, true);
         first = true;
-        if (source == 0) CHECK(runtime_take_poweron(&first, ESP_RST_POWERON, true, c.load.state));
-        if (source != 2) step(&c, &m, thermal_press_event(NAN, 1), 1);
+        if (source == 0) {
+            CHECK(runtime_take_poweron(&first, ESP_RST_POWERON, true, c.load.state));
+            step(&c, &m, make_event(RTEVT_POWER_ON, 1), 1);
+        } else if (source == 1) {
+            step(&c, &m, thermal_press_event(NAN, 1), 1);
+        }
         step(&c, &m, make_event(RTEVT_WHEEL_MOTION_CONFIRMED, 2), 2);
         CHECK_INT(m.load_on_count, 1);
         CHECK_INT(m.ble_start_count, source != 2);
@@ -1122,6 +1130,11 @@ static void test_poweron_and_startup(void) {
         finish_phase(&c);
         step(&c, &m, ina_event(true, req, id, MEASURE_STARTUP, 6, 200, 600000), 600000);
         CHECK(!high && c.buzzer.operation_id == 1);
+        /* Even a misrouted system event cannot act as a press while WORKING. */
+        step(&c, &m, make_event(RTEVT_POWER_ON, 600001), 600001);
+        CHECK(!high && c.buzzer.operation_id == 1);
+        CHECK_INT(m.load_on_count, 1);
+        CHECK_INT(m.ina_count, 1);
     }
 }
 
@@ -1130,7 +1143,7 @@ static void test_sample_errors_and_disable(void) {
         runtime_core_t c;
         mock_t m = {0};
         init_core(&c, false, scenario != 6);
-        step(&c, &m, thermal_press_event(NAN, 1), 1);
+        step(&c, &m, make_event(RTEVT_POWER_ON, 1), 1);
         uint32_t op = c.load.operation_id;
         step(&c, &m, load_ack_event(true, op, 2), 2);
         uint32_t id = c.startup.request_id;
@@ -1148,7 +1161,8 @@ static void test_sample_errors_and_disable(void) {
         CHECK_INT(c.startup.request_id, 0);
         CHECK_INT(c.load.state, LOAD_FSM_WORKING);
         CHECK_INT(c.buzzer.operation_id, scenario != 6);
-        if (!scenario) CHECK(high && c.buzzer.on_ms == 1500);
+        if (!scenario) CHECK(high && c.buzzer.pattern == BUZZER_PATTERN_LOW_BATTERY &&
+                             c.buzzer.on_ms == 1500);
         else if (scenario != 6) CHECK(high && c.buzzer.pattern == BUZZER_PATTERN_ERROR);
         else CHECK(!high);
     }
@@ -1398,7 +1412,7 @@ static void test_busy_on_ack_and_repeated_presses(void) {
     runtime_core_t c;
     mock_t m = {0};
     init_core(&c, false, true);
-    step(&c, &m, thermal_press_event(12, 1), 1);
+    step(&c, &m, make_event(RTEVT_POWER_ON, 1), 1);
     CHECK(buzzer_try_play(&c.buzzer, &c.buzzer_config, BUZZER_PATTERN_WARNING, 1));
     uint32_t op = c.load.operation_id;
     step(&c, &m, load_ack_event(true, op, 2), 2);

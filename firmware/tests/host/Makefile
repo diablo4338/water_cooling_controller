@@ -81,10 +81,10 @@ $(ACTION_EXECUTOR_TARGET): test_action_executor.c ../../src/ble_protocol/app/act
 $(BUZZER_INIT_TARGET): test_buzzer_init.c ../../src/ble_protocol/app/buzzer_init.h ../../src/ble_protocol/app/action_executor.c $(CONTROL_DIR)/buzzer_fsm.c $(CONTROL_DIR)/buzzer_fsm.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DNDEBUG -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections -o $@ $(filter %.c,$^) $(LDLIBS)
 
-# Keep the real startup path, stopping at creation of the runtime task.
+# Observe events dispatched by the real runtime task during boot.
 APP_DIR := ../../src/ble_protocol/app
 $(BOOT_TARGET): test_boot.c $(APP_DIR)/main.c $(APP_DIR)/load_runtime.c $(APP_DIR)/boot_check.h $(CONTROL_DIR)/reed_detector.c $(filter-out test_runtime_fsm.c,$(SOURCES))
-	$(CC) $(CPPFLAGS) -I../../src/ble_protocol/pairing $(CFLAGS) -DNDEBUG -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections,--wrap=load_runtime_task -o $@ $(filter %.c,$^) $(LDLIBS)
+	$(CC) $(CPPFLAGS) -I../../src/ble_protocol/pairing $(CFLAGS) -DNDEBUG -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections,--wrap=runtime_core_step -o $@ $(filter-out $(APP_DIR)/load_runtime.c,$(filter %.c,$^)) $(LDLIBS)
 
 clean:
 	rm -f $(TARGET) $(EVENT_BUS_TARGET) $(INA226_TARGET) $(BLE_LIFECYCLE_TARGET) $(ACTION_EXECUTOR_TARGET) $(BUZZER_INIT_TARGET) $(BOOT_TARGET) $(REED_DETECTOR_TARGET) $(LOAD_CHARGING_TARGET) $(RUNTIME_CONFIG_TARGET)

@@ -92,7 +92,7 @@ void app_main(void) {
     gap_init();
 
     /* NimBLE is deliberately not initialized here.  The BLE FSM requests a
-     * lazy start only after a thermal-button or GPIO19 pairing event. */
+     * lazy start on power-on, a thermal press or a BLE window/pairing request. */
     if (xTaskCreate(load_runtime_task, "runtime", 8192, NULL, 5, NULL) !=
         pdPASS) {
         ESP_LOGE("runtime", "dispatcher task creation failed");

@@ -138,6 +138,7 @@ void ble_fsm_step(ble_fsm_t *fsm, const runtime_event_t *event,
         event->request_id != 0 && event->request_id == fsm->stop_request_id;
 
     switch (event->kind) {
+        case RTEVT_POWER_ON:
         case RTEVT_THERMAL_BUTTON_PRESSED:
         case RTEVT_BLE_WINDOW_REQUEST:
         case RTEVT_BLE_PAIRING_REQUEST:

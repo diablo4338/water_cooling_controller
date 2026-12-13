@@ -39,6 +39,7 @@ typedef enum {
     RTEVT_BLE_STOP_FAILED,
     RTEVT_BLE_PAIR_FINISH_DISCONNECT,
     RTEVT_BLE_HOST_RESET,
+    RTEVT_POWER_ON,
 } runtime_event_kind_t;
 
 #define RUNTIME_ERROR_ACTION_REJECTED (-1)
