@@ -37,8 +37,10 @@ typedef struct {
 
 typedef struct {
     load_fsm_state_t state;
-    bool output_on;             /* confirmed by write result or GPIO readback */
+    bool output_on;             /* last known value, unknown in ERROR */
     bool verification_pending;
+    bool on_rejected;
+    int64_t recovered_us;
     bool low_current_pending;
     bool low_voltage_current_pending;
     bool charging_measure_pending;
@@ -50,7 +52,6 @@ typedef struct {
     uint32_t operation_id;      /* current startup or shutdown operation */
     uint32_t charging_request_id;
     load_charging_phase_t charging_phase;
-    uint8_t off_retries;
     uint8_t on_retries;
     uint8_t verification_retries;
     int64_t action_deadline_us;

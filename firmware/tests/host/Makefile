@@ -74,7 +74,7 @@ $(BLE_LIFECYCLE_TARGET): test_ble_lifecycle.c $(CONTROL_DIR)/runtime_events.c $(
 $(EVENT_BUS_TARGET): test_event_bus.c ../../src/ble_protocol/app/event_bus.c $(filter-out test_runtime_fsm.c,$(SOURCES))
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(INA226_TARGET): test_ina226.c test_sleep.c ../../src/metrics/ina226.c ../../src/metrics/ina226.h $(APP_DIR)/load_runtime.c $(CONTROL_DIR)/load_fsm.c $(CONTROL_DIR)/power_manager.c $(CONTROL_DIR)/buzzer_fsm.c
+$(INA226_TARGET): test_ina226.c test_sleep.c ../../src/metrics/ina226.c ../../src/metrics/ina226.h $(APP_DIR)/load_runtime.c $(CONTROL_DIR)/load_fsm.c $(CONTROL_DIR)/power_manager.c $(CONTROL_DIR)/buzzer_fsm.c $(CONTROL_DIR)/runtime_events.c
 	$(CC) $(CPPFLAGS) -I../../src/ble_protocol/pairing $(CFLAGS) -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections,--wrap=gettimeofday -o $@ $(filter-out $(APP_DIR)/load_runtime.c,$(filter %.c,$^)) $(LDLIBS)
 
 $(ACTION_EXECUTOR_TARGET): test_action_executor.c ../../src/ble_protocol/app/action_executor.c ../../src/ble_protocol/hw/load_output.c $(CONTROL_DIR)/buzzer_fsm.c

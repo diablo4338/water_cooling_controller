@@ -21,6 +21,11 @@ typedef struct {
 } gpio_config_t;
 
 #define GPIO_MODE_OUTPUT 1
+#define GPIO_MODE_INPUT_OUTPUT 3
+esp_err_t gpio_intr_disable(gpio_num_t pin);
+esp_err_t gpio_intr_enable(gpio_num_t pin);
+esp_err_t gpio_wakeup_disable(gpio_num_t pin);
+esp_err_t gpio_set_intr_type(gpio_num_t pin, int type);
 #define GPIO_PULLUP_DISABLE 0
 #define GPIO_PULLDOWN_DISABLE 0
 #define GPIO_INTR_DISABLE 0

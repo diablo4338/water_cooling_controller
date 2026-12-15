@@ -287,13 +287,15 @@ static void test_stale_ack_gpio_failure_and_sleep_block(void) {
 
     power_snapshot_t snapshot = {0};
     snapshot.ble_state = BLE_FSM_OFF;
+    snapshot.load_state = LOAD_FSM_ERROR;
+    assert(power_manager_sleep_block_reason(&snapshot) == POWER_BLOCK_LOAD_ERROR);
     snapshot.load_state = LOAD_FSM_NEED_CHARGING;
     snapshot.buzzer_state = BUZZER_FSM_IDLE;
     assert(power_manager_sleep_block_reason(&snapshot) ==
            POWER_BLOCK_NEED_CHARGING);
 }
 
-static void test_gpio_off_retry_keeps_charging_safe(void) {
+static void test_gpio_off_failure_restores_on(void) {
     load_fsm_t fsm;
     qualify_need_charging(&fsm);
     uint32_t on_id = fsm.operation_id;
@@ -311,13 +313,13 @@ static void test_gpio_off_retry_keeps_charging_safe(void) {
     failed.operation_id = off_id;
     failed.bool_value = false;
     commands = step(&fsm, failed, 7000002);
-    assert(fsm.state == LOAD_FSM_NEED_CHARGING && fsm.output_on);
-    runtime_command_t retry = find_command(&commands, RCMD_LOAD_OUTPUT_OFF);
-    assert(retry.kind == RCMD_LOAD_OUTPUT_OFF);
-    assert(retry.operation_id == off_id);
-
+    assert(fsm.state == LOAD_FSM_ERROR && commands.count == 1);
+    runtime_command_t retry = find_command(&commands, RCMD_LOAD_OUTPUT_RESTORE_ON);
+    assert(retry.bool_value && retry.operation_id != off_id);
     acknowledge(&fsm, false, off_id, 7000003);
-    assert(fsm.state == LOAD_FSM_NEED_CHARGING && !fsm.output_on);
+    assert(fsm.state == LOAD_FSM_ERROR);
+    acknowledge(&fsm, true, retry.operation_id, 7000004);
+    assert(fsm.state == LOAD_FSM_WORKING && fsm.output_on);
 }
 
 static void test_confirmation_survives_short_sleep_cycles(void) {
@@ -510,7 +512,34 @@ static void test_motion_recovers_all_blink_phases(void) {
     }
 }
 
+static void test_persistent_restore_failure(void) {
+    load_fsm_t fsm;
+    load_fsm_restore_charging(&fsm, false, 1, 2);
+    runtime_event_t failure = event(RTEVT_LOAD_RESTORE_FAILED, 3);
+    runtime_command_list_t commands = step(&fsm, failure, 3);
+    assert(!commands.count && fsm.state == LOAD_FSM_ERROR);
+    for (unsigned i = 0; i < 32; ++i) {
+        int64_t due = fsm.action_deadline_us;
+        assert(due > 0);
+        runtime_event_t tick = event(RTEVT_DEADLINE_CHECK, due);
+        assert(!step(&fsm, tick, due - 1).count);
+        tick.bool_value = true;
+        assert(!step(&fsm, tick, due).count);
+        tick.bool_value = false;
+        commands = step(&fsm, tick, due);
+        assert(commands.count == 1 && commands.items[0].kind == RCMD_LOAD_OUTPUT_RESTORE_ON);
+        assert(commands.items[0].bool_value && fsm.action_deadline_us == due + 1000000);
+        if (i % 3 == 0) continue; /* lost ACK */
+        failure = event(i % 3 == 1 ? RTEVT_ACTION_FAILED : RTEVT_LOAD_GPIO_FAILED, due);
+        failure.command_kind = RCMD_LOAD_OUTPUT_RESTORE_ON;
+        failure.operation_id = fsm.operation_id;
+        failure.bool_value = true;
+        assert(!step(&fsm, failure, due).count && fsm.state == LOAD_FSM_ERROR);
+    }
+}
+
 int main(void) {
+    test_persistent_restore_failure();
     test_stop_required_and_no_idle_entry();
     test_sleep_restore_deadlines_and_ble_policy();
     test_motion_recovers_all_blink_phases();
@@ -525,7 +554,7 @@ int main(void) {
     test_timeout_and_failure_retry_without_off();
     test_measurement_timeout_setup_failure_is_bounded();
     test_stale_ack_gpio_failure_and_sleep_block();
-    test_gpio_off_retry_keeps_charging_safe();
+    test_gpio_off_failure_restores_on();
     puts("load charging FSM tests passed");
     return 0;
 }

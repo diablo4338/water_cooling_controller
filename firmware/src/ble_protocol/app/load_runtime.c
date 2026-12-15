@@ -90,6 +90,9 @@ static load_runtime_snapshot_t s_snapshot = {
 
 static portMUX_TYPE s_pair_button_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_pair_button_irq_pending;
+static bool s_pair_cleanup_pending;
+static bool s_gpio_source_pending;
+static bool s_pin_wakeup_pending;
 static portMUX_TYPE s_reed_irq_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_reed_irq_enabled;
 static volatile uint32_t s_reed_irq_generation;
@@ -350,6 +353,7 @@ static void apply_commands_locked(const runtime_command_list_t *commands,
                 RTEVT_ACTION_FAILED, now_us);
             failed.monotonic_timestamp_us = esp_timer_get_time();
             failed.command_kind = (int32_t)command->kind;
+            failed.bool_value = command->bool_value;
             failed.operation_id = command->operation_id;
             failed.request_id = command->request_id;
             failed.context = command->context;
@@ -631,6 +635,7 @@ static void scheduler_locked(int64_t wall_now_us, int64_t monotonic_now_us) {
         s_next_deadline_us = monotonic_now_us + DEADLINE_CHECK_INTERVAL_US;
         runtime_event_t event = runtime_event_make(RTEVT_DEADLINE_CHECK,
                                                    wall_now_us);
+        event.bool_value = action_executor_restoring();
         event.monotonic_timestamp_us = monotonic_now_us;
         process_event_locked(&event);
     }
@@ -665,6 +670,21 @@ void load_runtime_sleep_attempt_finished(void) {
     sleep_request_set(false);
 }
 
+static bool emergency_on(esp_err_t cause) {
+    ESP_LOGE(TAG, "load restore failed: %s", esp_err_to_name(cause));
+    esp_err_t err = load_output_restore(true);
+    if (err != ESP_OK) ESP_LOGE(TAG, "emergency ON failed: %s", esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
+/* Before dispatch starts or under the sleep gate, where publication is closed. */
+static void report_restore_failure(bool confirmed) {
+    runtime_event_t event = runtime_event_make(RTEVT_LOAD_RESTORE_FAILED, wall_time_us());
+    event.bool_value = confirmed;
+    runtime_command_list_t commands = {0};
+    load_fsm_step(&s_core.load, &event, &s_load_config, event.timestamp_us, &commands);
+}
+
 void load_runtime_init(void) {
     retained_init();
 
@@ -673,14 +693,7 @@ void load_runtime_init(void) {
     esp_err_t output_err = load_output_restore(
         restored_charging ? s_retained.charging_output_on : restored_working);
     s_output_ready = output_err == ESP_OK;
-    if (output_err != ESP_OK) {
-        ESP_LOGE(TAG, "load output restore failed: %s",
-                 esp_err_to_name(output_err));
-        (void)load_output_set(false);
-        s_retained.load.mode = LOAD_IDLE;
-        restored_working = false;
-        restored_charging = false;
-    }
+    bool recovered = !s_output_ready && emergency_on(output_err);
 
     const gpio_config_t led = {
         .pin_bit_mask = 1ULL << BUTTON_LED_GPIO,
@@ -772,6 +785,11 @@ void load_runtime_init(void) {
         load_fsm_restore_charging(&s_core.load, s_retained.charging_output_on,
                                    s_retained.charging_phase_us,
                                    s_retained.charging_end_us);
+    }
+    if (!s_output_ready) {
+        report_restore_failure(recovered);
+        restored_charging = false;
+        restored_working = recovered;
     }
     s_reed_pin_ready = reed_pin_ready;
     s_next_reed_probe_us = restored_charging ? s_retained.next_reed_probe_us : 0;
@@ -881,15 +899,81 @@ static int64_t sleep_wake_time_us(int64_t now_us, uint16_t interval_ms) {
     return power_manager_next_wake(&s_core.load, now_us, wake_us);
 }
 
+static bool sleep_op(const char *name, esp_err_t err) {
+    if (err == ESP_OK) return true;
+    ESP_LOGE(TAG, "%s failed: %s", name, esp_err_to_name(err));
+    return false;
+}
+
+static void latch_pair_press(void) {
+    portENTER_CRITICAL(&s_pair_button_mux);
+    s_pair_button_irq_pending = true;
+    portEXIT_CRITICAL(&s_pair_button_mux);
+}
+
+static bool sample_pair_button(void) {
+    if (gpio_get_level(PAIR_BUTTON_GPIO) != PAIR_BUTTON_ACTIVE_LEVEL) return false;
+    if (!s_retained.reset_button_was_down) latch_pair_press();
+    return true;
+}
+
+static bool restore_pair_button(void) {
+    bool ok = true;
+    if (s_gpio_source_pending) {
+        esp_err_t err = esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+        s_gpio_source_pending = err != ESP_OK && err != ESP_ERR_INVALID_STATE;
+        ok = sleep_op("esp_sleep_disable_wakeup_source", err);
+    }
+    if (s_pin_wakeup_pending) {
+        s_pin_wakeup_pending = !sleep_op("gpio_wakeup_disable",
+                                       gpio_wakeup_disable(PAIR_BUTTON_GPIO));
+        if (s_pin_wakeup_pending) ok = false;
+    }
+    if (!sleep_op("gpio_set_intr_type", gpio_set_intr_type(
+                      PAIR_BUTTON_GPIO, GPIO_INTR_NEGEDGE)) ||
+        !sleep_op("gpio_intr_enable", gpio_intr_enable(PAIR_BUTTON_GPIO))) {
+        ok = false;
+    }
+    sample_pair_button();
+    s_pair_cleanup_pending = !ok;
+    return ok;
+}
+
 static bool sleep_cancelled(void) {
-    return event_bus_pending() != 0 || event_bus_sleep_abort_requested() ||
-           pair_button_irq_pending() ||
-           gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL;
+    return sample_pair_button() || pair_button_irq_pending() ||
+           event_bus_pending() != 0 || event_bus_sleep_abort_requested();
+}
+
+static bool light_sleep_until(int64_t wake_us) {
+    if (!sleep_op("gpio_intr_disable", gpio_intr_disable(PAIR_BUTTON_GPIO))) {
+        sample_pair_button();
+        s_pair_cleanup_pending = true;
+        return false;
+    }
+    s_pin_wakeup_pending = true;
+    bool ok = sleep_op("gpio_wakeup_enable",
+                       gpio_wakeup_enable(PAIR_BUTTON_GPIO, GPIO_INTR_LOW_LEVEL));
+    if (ok) {
+        s_gpio_source_pending = true;
+        ok = sleep_op("esp_sleep_enable_gpio_wakeup", esp_sleep_enable_gpio_wakeup());
+    }
+    int64_t remaining = wake_us - wall_time_us();
+    bool woke = ok && remaining > 0 &&
+                sleep_op("timer wakeup", esp_sleep_enable_timer_wakeup(remaining)) &&
+                !sleep_cancelled() &&
+                sleep_op("esp_light_sleep_start", esp_light_sleep_start());
+    if (woke && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+        latch_pair_press();
+    }
+    sample_pair_button();
+    return restore_pair_button() && woke;
 }
 
 bool load_runtime_prepare_sleep(void) {
-    if (gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL ||
-        pair_button_irq_pending()) {
+    if (s_pair_cleanup_pending &&
+        (!sleep_op("gpio_intr_disable", gpio_intr_disable(PAIR_BUTTON_GPIO)) ||
+         !restore_pair_button())) return false;
+    if (sample_pair_button() || pair_button_irq_pending()) {
         ESP_LOGI(TAG, "sleep aborted: pair button activity");
         return false;
     }
@@ -933,45 +1017,22 @@ bool load_runtime_prepare_sleep(void) {
         return false;
     }
 
-    err = load_output_hold();
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "load output hold failed: %s", esp_err_to_name(err));
-        (void)load_output_restore(s_core.load.output_on);
-        return false;
+    bool woke = false;
+    if (sleep_op("load_output_hold", load_output_hold()) && !sleep_cancelled()) {
+        if (config.sleep_type == SLEEP_TYPE_LIGHT) {
+            woke = light_sleep_until(wake_us);
+        } else {
+            ESP_LOGI(TAG, "entering deep sleep for %u ms", (unsigned)(sleep_us / 1000ULL));
+            esp_deep_sleep_start();
+            ESP_LOGE(TAG, "deep sleep returned unexpectedly");
+        }
     }
 
-    if (sleep_cancelled()) {
-        ESP_LOGW(TAG, "sleep aborted: event arrived during final preparation");
-        (void)load_output_restore(s_core.load.output_on);
+    /* Even a failed hold may already have latched one pin. */
+    err = load_output_restore(s_core.load.output_on);
+    if (err != ESP_OK) {
+        report_restore_failure(emergency_on(err));
         return false;
     }
-    if (config.sleep_type == SLEEP_TYPE_LIGHT) {
-        int64_t remaining_us = wake_us - wall_time_us();
-        err = gpio_wakeup_enable(PAIR_BUTTON_GPIO, GPIO_INTR_LOW_LEVEL);
-        if (err == ESP_OK) err = esp_sleep_enable_gpio_wakeup();
-        if (err == ESP_OK && remaining_us > 0) {
-            err = esp_sleep_enable_timer_wakeup((uint64_t)remaining_us);
-        }
-        if (err != ESP_OK || remaining_us <= 0) {
-            (void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
-            (void)load_output_restore(s_core.load.output_on);
-            return false;
-        }
-        ESP_LOGI(TAG, "entering light sleep for %u ms",
-                 (unsigned)(sleep_us / 1000ULL));
-        err = esp_light_sleep_start();
-        (void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
-        esp_err_t restore_err = load_output_restore(s_core.load.output_on);
-        if (err != ESP_OK || restore_err != ESP_OK) {
-            ESP_LOGE(TAG, "light sleep/restore failed: %s / %s",
-                     esp_err_to_name(err), esp_err_to_name(restore_err));
-            return false;
-        }
-        return true;
-    }
-    ESP_LOGI(TAG, "entering deep sleep for %u ms",
-             (unsigned)(sleep_us / 1000ULL));
-    esp_deep_sleep_start();
-    ESP_LOGE(TAG, "deep sleep returned unexpectedly");
-    return false;
+    return woke;
 }

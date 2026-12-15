@@ -302,6 +302,30 @@ static void test_periodic_failures_silent(void) {
     CHECK_INT(core.load.state, LOAD_FSM_WORKING);
 }
 
+static void test_independent_faults_preserve_load(void) {
+    for (int i = 0; i < 4; ++i) {
+        runtime_core_t core;
+        mock_t mock = {0};
+        init_core(&core, i == 1, true);
+        if (i >= 2) load_fsm_restore_charging(&core.load, i == 3, 5000, 10000);
+        load_fsm_t before = core.load;
+        core.buzzer.state = BUZZER_FSM_FAULT;
+        core.ble.state = BLE_FSM_STARTING;
+        core.ble.operation_id = 42;
+        step(&core, &mock, action_failed_event(RCMD_BLE_START, 42, 0,
+                                               MEASURE_PERIODIC, -1, 100), 100);
+        step(&core, &mock, ina_event(false, 1, 0, MEASURE_PERIODIC, NAN, NAN, 200), 200);
+        step(&core, &mock, make_event(RTEVT_DEADLINE_CHECK, 300), 300);
+        CHECK_INT(core.load.state, before.state);
+        CHECK_INT(core.load.output_on, before.output_on);
+        CHECK_INT(core.load.charging_phase, before.charging_phase);
+        CHECK(!mock.load_on_count && !mock.load_off_count);
+        for (size_t j = 0; j < mock.count; ++j) {
+            CHECK(mock.items[j].kind != RCMD_LOAD_OUTPUT_RESTORE_ON);
+        }
+    }
+}
+
 static void test_load_gpio_failure_handling(void) {
     runtime_core_t core;
     mock_t mock;
@@ -312,7 +336,8 @@ static void test_load_gpio_failure_handling(void) {
     uint32_t start_op = mock.last_load_on_op;
     step(&core, &mock, load_failed_event(true, start_op, 100), 100);
     CHECK_INT(mock.ble_start_count, 1);
-    CHECK_INT(core.load.state, LOAD_FSM_ERROR);
+    CHECK_INT(core.load.state, LOAD_FSM_STARTING);
+    CHECK_INT(mock.load_on_count, 2);
     CHECK(!core.load.output_on);
     CHECK_INT(core.buzzer.state, BUZZER_FSM_IDLE);
     CHECK_INT(mock.ina_count, 0);
@@ -338,20 +363,29 @@ static void test_load_gpio_failure_handling(void) {
     step(&second, &second_mock, load_failed_event(false, off_op,
                                                   302000000LL),
          302000000LL);
+    CHECK_INT(second.load.state, LOAD_FSM_ERROR);
+    CHECK_INT(second_mock.load_off_count, 1);
+    uint32_t first = second.load.operation_id;
+    CHECK_INT(count_command(&second_mock, RCMD_LOAD_OUTPUT_RESTORE_ON, first), 1);
+    step(&second, &second_mock, load_failed_event(true, first, 302000001), 302000001);
+    step(&second, &second_mock, make_event(RTEVT_DEADLINE_CHECK, 303000000), 303000000);
+    CHECK(!second.load.operation_id);
+    step(&second, &second_mock, make_event(RTEVT_DEADLINE_CHECK, 303000001), 303000001);
+    uint32_t retry = second.load.operation_id;
+    CHECK_INT(count_command(&second_mock, RCMD_LOAD_OUTPUT_RESTORE_ON, retry), 1);
+    step(&second, &second_mock, load_ack_event(true, first, 303000002), 303000002);
+    CHECK_INT(second.load.state, LOAD_FSM_ERROR);
+    step(&second, &second_mock, load_ack_event(true, retry, 303000003), 303000003);
+    CHECK_INT(second.load.state, LOAD_FSM_WORKING);
+    step(&second, &second_mock,
+         ina_event(true, 5003, 0, MEASURE_PERIODIC, 12, 50, 1), 1);
+    CHECK(!second.load.low_current_pending);
+    step(&second, &second_mock,
+         ina_event(true, 5004, 0, MEASURE_PERIODIC, 12, 50, 303000005), 303000005);
+    CHECK(second.load.low_current_pending);
+    step(&second, &second_mock,
+         ina_event(true, 5005, 0, MEASURE_PERIODIC, 12, 50, 603000005), 603000005);
     CHECK_INT(second.load.state, LOAD_FSM_STOPPING);
-    CHECK_INT(second.load.off_retries, 1);
-    CHECK_INT(second_mock.load_off_count, 2);
-
-    step(&second, &second_mock, load_failed_event(false, off_op,
-                                                  303000000LL),
-         303000000LL);
-    CHECK_INT(second.load.off_retries, 2);
-    CHECK_INT(second_mock.load_off_count, 3);
-
-    step(&second, &second_mock, load_ack_event(false, off_op, 304000000LL),
-         304000000LL);
-    CHECK_INT(second.load.state, LOAD_FSM_IDLE);
-    CHECK(!second.load.output_on);
 }
 
 static void test_invalid_current_resets_low_timer(void) {
@@ -706,7 +740,15 @@ static void test_action_queue_full_load_on(void) {
          action_failed_event(RCMD_LOAD_OUTPUT_ON, operation_id, 0,
                              MEASURE_PERIODIC, -1, 1000), 1000);
 
-    CHECK_INT(core.load.state, LOAD_FSM_IDLE);
+    CHECK_INT(core.load.state, LOAD_FSM_STARTING);
+    step(&core, &mock, make_event(RTEVT_DEADLINE_CHECK, 1000000), 1000000);
+    CHECK_INT(mock.load_on_count, 2);
+    for (int i = 1; i <= 3; ++i) {
+        step(&core, &mock, load_failed_event(true, core.load.operation_id, 1000000+i),
+             1000000+i);
+    }
+    CHECK_INT(core.load.state, LOAD_FSM_ERROR);
+    CHECK_INT(count_command(&mock, RCMD_LOAD_OUTPUT_RESTORE_ON, core.load.operation_id), 1);
     CHECK(!core.load.output_on);
     CHECK_INT(core.buzzer.state, BUZZER_FSM_IDLE);
     CHECK_INT(mock.ina_count, 0);
@@ -826,7 +868,7 @@ static void test_load_gpio_deadlines_retry_missing_ack(void) {
          load_verified_event(true, false, startup_operation, 0, 1000100),
          1000100);
     CHECK_INT(startup_mock.load_on_count, 2);
-    CHECK_INT(startup_mock.last_load_on_op, startup_operation);
+    CHECK(startup_mock.last_load_on_op != startup_operation);
 
     runtime_core_t shutdown;
     mock_t shutdown_mock;
@@ -850,11 +892,10 @@ static void test_load_gpio_deadlines_retry_missing_ack(void) {
     step(&shutdown, &shutdown_mock,
          load_verified_event(false, false, shutdown_operation, 0,
                              301001100LL), 301001100LL);
-    CHECK_INT(shutdown_mock.load_off_count, 2);
+    CHECK_INT(shutdown_mock.load_off_count, 1);
     step(&shutdown, &shutdown_mock,
          load_ack_event(false, shutdown_operation, 301002000LL), 301002000LL);
-    CHECK_INT(shutdown.load.state, LOAD_FSM_IDLE);
-    CHECK(!shutdown.load.output_on);
+    CHECK_INT(shutdown.load.state, LOAD_FSM_ERROR);
 }
 
 static void test_lost_load_on_ack_recovers_by_gpio_readback(void) {
@@ -944,7 +985,8 @@ static void test_gpio_verify_retries_and_ignores_stale_or_wrong_results(void) {
     CHECK_INT(core.load.state, LOAD_FSM_STARTING);
 
     step(&core, &mock, make_event(RTEVT_DEADLINE_CHECK, 2000300), 2000300);
-    CHECK_INT(count_command(&mock, RCMD_LOAD_OUTPUT_VERIFY, operation_id), 2);
+    operation_id = core.load.operation_id;
+    CHECK_INT(count_command(&mock, RCMD_LOAD_OUTPUT_VERIFY, operation_id), 1);
     step(&core, &mock,
          load_verified_event(true, true, operation_id, 0, 2000400), 2000400);
     CHECK_INT(mock.ina_count, 1);
@@ -1437,6 +1479,7 @@ static const test_case_t k_tests[] = {
     {"concurrent_admission", test_concurrent_admission},
     {"busy_during_startup_and_shutdown_sample", test_busy_during_startup_and_shutdown_sample},
     {"periodic_failures_silent", test_periodic_failures_silent},
+    {"independent_faults_preserve_load", test_independent_faults_preserve_load},
     {"load_gpio_failure_handling", test_load_gpio_failure_handling},
     {"invalid_current_resets_low_timer", test_invalid_current_resets_low_timer},
     {"ble_lazy_start_and_deadline", test_ble_lazy_start_and_deadline},

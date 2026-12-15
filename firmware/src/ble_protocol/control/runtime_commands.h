@@ -23,6 +23,7 @@ typedef enum {
     RCMD_ENTER_DEEP_SLEEP,
     RCMD_LOAD_OUTPUT_VERIFY,
     RCMD_BLE_STOP,
+    RCMD_LOAD_OUTPUT_RESTORE_ON,
 } runtime_command_kind_t;
 
 typedef struct {

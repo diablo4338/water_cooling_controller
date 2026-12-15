@@ -27,7 +27,7 @@ typedef enum {
     RTEVT_CLIENT_CONNECTED,
     RTEVT_CLIENT_DISCONNECTED,
     RTEVT_ADV_COMPLETE,
-    RTEVT_DEADLINE_CHECK,
+    RTEVT_DEADLINE_CHECK,   /* bool_value: restore queued or executing */
     RTEVT_SLEEP_ABORTED,
     RTEVT_ACTION_FAILED,
     RTEVT_EVENT_BUS_FAULT,
@@ -40,6 +40,7 @@ typedef enum {
     RTEVT_BLE_PAIR_FINISH_DISCONNECT,
     RTEVT_BLE_HOST_RESET,
     RTEVT_POWER_ON,
+    RTEVT_LOAD_RESTORE_FAILED, /* bool_value confirms emergency ON */
 } runtime_event_kind_t;
 
 #define RUNTIME_ERROR_ACTION_REJECTED (-1)

@@ -23,7 +23,7 @@
 
 void app_main(void);
 enum failure {
-    NONE, ISR_ALREADY_INSTALLED, PAIRED, FULL_BUS, OUTPUT_FAIL, INVALID_RTC,
+    NONE, ISR_ALREADY_INSTALLED, PAIRED, FULL_BUS, OUTPUT_RECOVER, OUTPUT_FAIL, INVALID_RTC,
     RESUME_WORKING, RESUME_CHARGING, SOFTWARE_RESET, NVS, LED_CONFIG, LED_LEVEL, BUTTON_CONFIG,
     ISR_SERVICE, ISR_HANDLER, EVENT_BUS, EXECUTOR, I2C, TERM_TIMER, PAIR_TIMER
 };
@@ -43,8 +43,10 @@ esp_reset_reason_t esp_reset_reason(void) {
 esp_err_t nvs_flash_init(void) { return failure == NVS ? ESP_FAIL : ESP_OK; }
 esp_err_t shared_i2c_bus_init(void) { return failure == I2C ? ESP_FAIL : ESP_OK; }
 esp_err_t load_output_restore(bool enabled) {
-    REQUIRE(enabled == (failure == RESUME_WORKING));
-    return failure == OUTPUT_FAIL ? ESP_FAIL : ESP_OK;
+    static unsigned attempts;
+    REQUIRE(enabled == (failure == RESUME_WORKING || attempts != 0));
+    ++attempts;
+    return failure == OUTPUT_FAIL || (failure == OUTPUT_RECOVER && attempts == 1) ? ESP_FAIL : ESP_OK;
 }
 esp_err_t load_output_set(bool enabled) { return ESP_OK; }
 
@@ -115,6 +117,8 @@ bool event_bus_receive(runtime_event_t *event, uint32_t timeout_ms) {
         REQUIRE(activations == (power_events && failure != PAIRED));
         if (failure == RESUME_WORKING) REQUIRE(s_core.load.state == LOAD_FSM_WORKING);
         if (failure == RESUME_CHARGING) REQUIRE(s_core.load.state == LOAD_FSM_NEED_CHARGING);
+        if (failure == OUTPUT_RECOVER) REQUIRE(s_core.load.state == LOAD_FSM_WORKING);
+        if (failure == OUTPUT_FAIL) REQUIRE(s_core.load.state == LOAD_FSM_ERROR && s_core.load.action_deadline_us);
         if (failure == INVALID_RTC) REQUIRE(s_core.load.state == LOAD_FSM_IDLE);
     }
     ++receives;
@@ -153,6 +157,7 @@ void __wrap_runtime_core_step(runtime_core_t *core, const runtime_event_t *event
     }
     __real_runtime_core_step(core, event, now, commands);
 }
+bool action_executor_restoring(void) { return false; }
 size_t action_executor_pending(void) { return 0; }
 bool action_executor_submit(const runtime_command_t *command) {
     if (command->kind == RCMD_LOAD_OUTPUT_ON) ++on;

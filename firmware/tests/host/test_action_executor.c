@@ -35,6 +35,9 @@ static bool fail_stop;
 static int fail_next_gpio_set;
 static int fail_next_gpio_get;
 static int gpio_levels[32];
+static int fail_write, fail_release, wrong_read, fail_hold;
+static unsigned releases, held_pins, configs;
+static bool fail_config, restoring;
 static runtime_event_t events[32];
 static size_t event_count;
 static bool event_publish_result = true;
@@ -150,6 +153,7 @@ int64_t esp_timer_get_time(void) {
 }
 
 esp_err_t gpio_set_level(gpio_num_t gpio_num, int level) {
+    if (fail_write && fail_write == gpio_num) return ESP_FAIL;
     if (fail_next_gpio_set) {
         --fail_next_gpio_set;
         return ESP_FAIL;
@@ -160,6 +164,8 @@ esp_err_t gpio_set_level(gpio_num_t gpio_num, int level) {
 }
 
 int gpio_get_level(gpio_num_t gpio_num) {
+    if (restoring) CHECK(releases == ((1U << 3) | (1U << 10)));
+    if (wrong_read && wrong_read == gpio_num) return !gpio_levels[gpio_num];
     if (fail_next_gpio_get) {
         --fail_next_gpio_get;
         return -1;
@@ -167,10 +173,25 @@ int gpio_get_level(gpio_num_t gpio_num) {
     if (gpio_num < 0 || gpio_num >= 32) return -1;
     return gpio_levels[gpio_num];
 }
-esp_err_t gpio_config(const gpio_config_t *config) { (void)config; return ESP_OK; }
-void gpio_deep_sleep_hold_dis(void) {}
-esp_err_t gpio_hold_dis(gpio_num_t gpio_num) { (void)gpio_num; return ESP_OK; }
-esp_err_t gpio_hold_en(gpio_num_t gpio_num) { (void)gpio_num; return ESP_OK; }
+esp_err_t gpio_config(const gpio_config_t *config) {
+    if (config->pin_bit_mask == (1U << GPIO_NUM_0)) return ESP_OK;
+    CHECK(config->pin_bit_mask == ((1U << 3) | (1U << 10)));
+    CHECK(config->mode == GPIO_MODE_INPUT_OUTPUT);
+    ++configs;
+    return fail_config ? ESP_FAIL : ESP_OK;
+}
+void gpio_deep_sleep_hold_dis(void) { CHECK(configs); }
+esp_err_t gpio_hold_dis(gpio_num_t pin) {
+    releases |= 1U << pin;
+    if (pin == fail_release) return ESP_FAIL;
+    held_pins &= ~(1U << pin);
+    return ESP_OK;
+}
+esp_err_t gpio_hold_en(gpio_num_t pin) {
+    if (pin == fail_hold) return ESP_FAIL;
+    held_pins |= 1U << pin;
+    return ESP_OK;
+}
 void gpio_deep_sleep_hold_en(void) {}
 
 const char *esp_err_to_name(esp_err_t error) {
@@ -287,8 +308,52 @@ static void expire_phase(void) {
     s_beep_timer->callback(s_beep_timer->arg);
 }
 
+static void test_output_recovery(void) {
+    restoring = true;
+    fail_hold = 10;
+    CHECK(load_output_hold() == ESP_FAIL && held_pins == (1U << 3));
+    fail_hold = 0;
+    for (int pin = 3; pin <= 10; pin += 7) {
+        releases = 0;
+        fail_write = pin;
+        CHECK(load_output_restore(true) == ESP_FAIL && !releases);
+        CHECK(load_output_restore(false) == ESP_FAIL && !releases);
+        fail_write = 0;
+        fail_config = true;
+        CHECK(load_output_restore(true) == ESP_FAIL && !releases);
+        fail_config = false;
+        fail_release = pin;
+        CHECK(load_output_restore(true) == ESP_FAIL);
+        fail_release = 0;
+        CHECK(load_output_restore(false) == ESP_OK && !held_pins);
+        CHECK(!gpio_levels[3] && gpio_levels[10]);
+        wrong_read = pin;
+        CHECK(load_output_restore(true) == ESP_FAIL);
+        CHECK(load_output_set(false) == ESP_FAIL);
+        CHECK(load_output_set(true) == ESP_FAIL);
+        CHECK(gpio_levels[3] && !gpio_levels[10]);
+        wrong_read = 0;
+    }
+    unsigned before = configs;
+    runtime_command_t restore = runtime_command_make(RCMD_LOAD_OUTPUT_RESTORE_ON, 41);
+    restore.bool_value = true;
+    fail_next_gpio_get = 1;
+    CHECK(action_executor_submit(&restore));
+    CHECK(!action_executor_submit(&restore));
+    execute_next();
+    CHECK(count_events(RTEVT_LOAD_GPIO_FAILED, 41) == 1);
+    CHECK(gpio_levels[3] && !gpio_levels[10]);
+    restore.operation_id++;
+    submit_and_execute(restore);
+    CHECK(count_events(RTEVT_LOAD_GPIO_APPLIED, 42) == 1);
+    CHECK(configs == before + 2 && !action_executor_restoring());
+    restoring = false;
+    reset_events();
+}
+
 int main(void) {
     CHECK(action_executor_init());
+    test_output_recovery();
     buzzer_fsm_t owner = {0};
     buzzer_fsm_config_t config = {
         .enabled = true, .button_ms = 80, .error_on_ms = 80,

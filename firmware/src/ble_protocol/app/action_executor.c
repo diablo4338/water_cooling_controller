@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "action_executor.h"
 
 #include <sys/time.h>
@@ -22,6 +23,11 @@
 
 static const char *TAG = "action";
 static QueueHandle_t s_queue;
+static atomic_bool s_restoring;
+
+bool action_executor_restoring(void) {
+    return atomic_load(&s_restoring);
+}
 static volatile bool s_busy;
 static volatile bool s_executing_sleep;
 
@@ -108,7 +114,9 @@ static void measure_timer_cb(void *arg) {
 }
 
 static void execute_load_output(const runtime_command_t *command) {
-    esp_err_t err = load_output_set(command->bool_value);
+    esp_err_t err = command->kind == RCMD_LOAD_OUTPUT_RESTORE_ON
+                        ? load_output_restore(true)
+                        : load_output_set(command->bool_value);
     runtime_event_t event = runtime_event_make(
         err == ESP_OK ? RTEVT_LOAD_GPIO_APPLIED : RTEVT_LOAD_GPIO_FAILED,
         wall_time_us());
@@ -252,9 +260,13 @@ static void execute_sleep(void) {
 
 static void execute_command(const runtime_command_t *command) {
     switch (command->kind) {
+        case RCMD_LOAD_OUTPUT_RESTORE_ON:
         case RCMD_LOAD_OUTPUT_ON:
         case RCMD_LOAD_OUTPUT_OFF:
             execute_load_output(command);
+            if (command->kind == RCMD_LOAD_OUTPUT_RESTORE_ON) {
+                atomic_store(&s_restoring, false);
+            }
             break;
         case RCMD_LOAD_OUTPUT_VERIFY:
             execute_load_output_verify(command);
@@ -355,8 +367,11 @@ bool action_executor_init(void) {
 
 bool action_executor_submit(const runtime_command_t *command) {
     if (!command || !s_queue) return false;
+    bool restore = command->kind == RCMD_LOAD_OUTPUT_RESTORE_ON;
+    if (restore && atomic_exchange(&s_restoring, true)) return false;
     if (xQueueSend(s_queue, command,
                    pdMS_TO_TICKS(ACTION_SUBMIT_WAIT_MS)) != pdTRUE) {
+        if (restore) atomic_store(&s_restoring, false);
         ESP_LOGE(TAG, "command queue full kind=%d", (int)command->kind);
         return false;
     }

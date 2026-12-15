@@ -2,7 +2,6 @@
 
 #include <math.h>
 
-#define LOAD_OFF_MAX_RETRIES 3U
 #define LOAD_ON_MAX_RETRIES 3U
 #define LOAD_VERIFY_MAX_RETRIES 3U
 #define LOAD_ACTION_ACK_TIMEOUT_US 1000000LL
@@ -62,7 +61,7 @@ void load_fsm_restore_charging(load_fsm_t *fsm, bool output_on,
 static void command_output(load_fsm_t *fsm, runtime_command_list_t *commands,
                            runtime_command_kind_t kind) {
     runtime_command_t command = runtime_command_make(kind, fsm->operation_id);
-    command.bool_value = kind == RCMD_LOAD_OUTPUT_ON;
+    command.bool_value = kind != RCMD_LOAD_OUTPUT_OFF;
     runtime_command_list_push(commands, &command);
 }
 
@@ -119,7 +118,6 @@ static void begin_need_charging(load_fsm_t *fsm, int64_t now_us,
     fsm->charging_phase = LOAD_CHARGE_TURNING_ON;
     fsm->operation_id = runtime_event_next_id();
     fsm->on_retries = 0;
-    fsm->off_retries = 0;
     fsm->verification_retries = 0;
     fsm->verification_pending = false;
     fsm->action_deadline_us = now_us + LOAD_ACTION_ACK_TIMEOUT_US;
@@ -131,7 +129,6 @@ static void charging_begin_off(load_fsm_t *fsm, int64_t now_us,
     fsm->operation_id = runtime_event_next_id();
     fsm->charging_phase = LOAD_CHARGE_TURNING_OFF;
     fsm->action_deadline_us = now_us + LOAD_ACTION_ACK_TIMEOUT_US;
-    fsm->off_retries = 0;
     fsm->verification_retries = 0;
     fsm->verification_pending = false;
     command_output(fsm, commands, RCMD_LOAD_OUTPUT_OFF);
@@ -156,25 +153,29 @@ static void charging_recover_to_working(load_fsm_t *fsm,
     fsm->low_voltage_current_pending = false;
     fsm->low_voltage_current_since_us = 0;
     fsm->on_retries = 0;
-    fsm->off_retries = 0;
     fsm->verification_retries = 0;
     fsm->verification_pending = false;
 }
 
-static void charging_retry_load_on(load_fsm_t *fsm, int64_t now_us,
-                                   runtime_command_list_t *commands) {
-    fsm->verification_pending = false;
-    fsm->verification_retries = 0;
-    if (fsm->on_retries < LOAD_ON_MAX_RETRIES) {
-        ++fsm->on_retries;
-        fsm->action_deadline_us = now_us + LOAD_ACTION_ACK_TIMEOUT_US;
-        command_output(fsm, commands, RCMD_LOAD_OUTPUT_ON);
+static void recovery_result(load_fsm_t *fsm, bool confirmed, int64_t now_us) {
+    bool stopped = fsm->wheel_stopped;
+    bool last_on = fsm->output_on;
+    load_fsm_init(fsm, confirmed, false, 0);
+    fsm->wheel_stopped = stopped;
+    if (confirmed) {
+        fsm->recovered_us = now_us;
     } else {
         fsm->state = LOAD_FSM_ERROR;
-        fsm->output_on = true;
-        fsm->action_deadline_us = 0;
-        fsm->charging_deadline_us = 0;
+        fsm->output_on = last_on;
+        fsm->action_deadline_us = now_us + LOAD_ACTION_ACK_TIMEOUT_US;
     }
+}
+
+static void restore_on(load_fsm_t *fsm, int64_t now_us,
+                       runtime_command_list_t *commands) {
+    recovery_result(fsm, false, now_us);
+    fsm->operation_id = runtime_event_next_id();
+    command_output(fsm, commands, RCMD_LOAD_OUTPUT_RESTORE_ON);
 }
 
 static void begin_startup(load_fsm_t *fsm, int64_t now_us,
@@ -182,7 +183,6 @@ static void begin_startup(load_fsm_t *fsm, int64_t now_us,
     fsm->operation_id = runtime_event_next_id();
     fsm->state = LOAD_FSM_STARTING;
     fsm->output_on = false;
-    fsm->off_retries = 0;
     fsm->on_retries = 0;
     fsm->verification_retries = 0;
     fsm->verification_pending = false;
@@ -201,26 +201,10 @@ static void begin_shutdown(load_fsm_t *fsm, int64_t now_us,
     fsm->state = LOAD_FSM_STOPPING;
     fsm->low_current_pending = false;
     fsm->low_voltage_current_pending = false;
-    fsm->off_retries = 0;
     fsm->verification_retries = 0;
     fsm->verification_pending = false;
     fsm->action_deadline_us = now_us + LOAD_ACTION_ACK_TIMEOUT_US;
     command_output(fsm, commands, RCMD_LOAD_OUTPUT_OFF);
-}
-
-static void fail_load_off(load_fsm_t *fsm, int64_t now_us,
-                          runtime_command_list_t *commands) {
-    fsm->verification_pending = false;
-    fsm->verification_retries = 0;
-    if (fsm->off_retries < LOAD_OFF_MAX_RETRIES) {
-        ++fsm->off_retries;
-        fsm->action_deadline_us = now_us + LOAD_ACTION_ACK_TIMEOUT_US;
-        command_output(fsm, commands, RCMD_LOAD_OUTPUT_OFF);
-    } else {
-        fsm->state = LOAD_FSM_ERROR;
-        fsm->output_on = true;
-        fsm->action_deadline_us = 0;
-    }
 }
 
 static void request_gpio_verification(load_fsm_t *fsm, bool expected_on,
@@ -240,12 +224,12 @@ static void retry_load_on(load_fsm_t *fsm, int64_t now_us,
     fsm->verification_retries = 0;
     if (fsm->on_retries < LOAD_ON_MAX_RETRIES) {
         ++fsm->on_retries;
+        fsm->operation_id = runtime_event_next_id();
+        fsm->on_rejected = false;
         fsm->action_deadline_us = now_us + LOAD_ACTION_ACK_TIMEOUT_US;
         command_output(fsm, commands, RCMD_LOAD_OUTPUT_ON);
     } else {
-        fsm->state = LOAD_FSM_ERROR;
-        fsm->output_on = false;
-        fsm->action_deadline_us = 0;
+        restore_on(fsm, now_us, commands);
     }
 }
 
@@ -307,22 +291,15 @@ static void handle_gpio_verification(load_fsm_t *fsm,
         } else {
             fsm->output_on = false;
             fsm->state = LOAD_FSM_IDLE;
-            fsm->off_retries = 0;
             fsm->low_current_pending = false;
         }
         return;
     }
 
-    if (fsm->state == LOAD_FSM_STARTING) {
+    if (event->command_kind == RCMD_LOAD_OUTPUT_ON) {
         retry_load_on(fsm, now_us, commands);
-    } else if (fsm->state == LOAD_FSM_NEED_CHARGING) {
-        if (event->command_kind == RCMD_LOAD_OUTPUT_ON) {
-            charging_retry_load_on(fsm, now_us, commands);
-        } else {
-            fail_load_off(fsm, now_us, commands);
-        }
     } else {
-        fail_load_off(fsm, now_us, commands);
+        restore_on(fsm, now_us, commands);
     }
 }
 
@@ -332,7 +309,35 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                    runtime_command_list_t *commands) {
     if (!fsm || !event || !config || !commands) return;
 
+    if (event->kind == RTEVT_LOAD_RESTORE_FAILED) {
+        recovery_result(fsm, event->bool_value, now_us);
+        return;
+    }
+    if (fsm->state == LOAD_FSM_ERROR) {
+        if (event->kind == RTEVT_DEADLINE_CHECK &&
+            !event->bool_value && now_us >= fsm->action_deadline_us) {
+            restore_on(fsm, now_us, commands);
+        } else if (fsm->operation_id && event->operation_id == fsm->operation_id) {
+            if (event->kind == RTEVT_LOAD_GPIO_APPLIED && event->bool_value) {
+                recovery_result(fsm, true, now_us);
+            } else if (event->kind == RTEVT_LOAD_GPIO_FAILED ||
+                       (event->kind == RTEVT_ACTION_FAILED &&
+                        event->command_kind == RCMD_LOAD_OUTPUT_RESTORE_ON)) {
+                recovery_result(fsm, false, now_us);
+            }
+        }
+        if (event->kind == RTEVT_WHEEL_STOP_CONFIRMED) fsm->wheel_stopped = true;
+        if (event->kind == RTEVT_WHEEL_MOTION_CONFIRMED) fsm->wheel_stopped = false;
+        return;
+    }
+    if (fsm->on_rejected && event->kind == RTEVT_DEADLINE_CHECK &&
+        now_us >= fsm->action_deadline_us) {
+        retry_load_on(fsm, now_us, commands);
+        return;
+    }
+
     if (fsm->state == LOAD_FSM_NEED_CHARGING &&
+        !fsm->action_deadline_us &&
         fsm->charging_end_us > 0 && now_us >= fsm->charging_end_us) {
         if (fsm->charging_measure_pending) {
             runtime_command_t cancel = runtime_command_make(
@@ -345,7 +350,6 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
         fsm->charging_deadline_us = 0;
         fsm->operation_id = runtime_event_next_id();
         fsm->verification_pending = false;
-        fsm->off_retries = 0;
         fsm->action_deadline_us = now_us + LOAD_ACTION_ACK_TIMEOUT_US;
         command_output(fsm, commands, RCMD_LOAD_OUTPUT_OFF);
         return;
@@ -366,7 +370,8 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
             fsm->low_voltage_current_pending = false;
             if (fsm->state == LOAD_FSM_NEED_CHARGING) {
                 if (fsm->output_on &&
-                    fsm->charging_phase != LOAD_CHARGE_TURNING_OFF) {
+                    fsm->charging_phase != LOAD_CHARGE_TURNING_OFF &&
+                    fsm->charging_phase != LOAD_CHARGE_TURNING_ON) {
                     charging_recover_to_working(fsm, commands);
                 } else {
                     /* Serialize with any OFF already submitted. Its ACK will
@@ -421,7 +426,6 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                     fsm->action_deadline_us = 0;
                     fsm->verification_pending = false;
                     fsm->verification_retries = 0;
-                    fsm->off_retries = 0;
                     if (!fsm->wheel_stopped) {
                         fsm->operation_id = runtime_event_next_id();
                         fsm->charging_phase = LOAD_CHARGE_TURNING_ON;
@@ -438,7 +442,6 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                 fsm->verification_pending = false;
                 fsm->verification_retries = 0;
                 fsm->action_deadline_us = 0;
-                fsm->off_retries = 0;
                 fsm->low_current_pending = false;
             }
             return;
@@ -447,22 +450,18 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
             if (event->operation_id != fsm->operation_id) return;
             if (fsm->state == LOAD_FSM_STARTING &&
                 event->bool_value && !fsm->output_on) {
-                fsm->output_on = false;
-                fsm->state = LOAD_FSM_ERROR;
-                fsm->verification_pending = false;
-                fsm->action_deadline_us = 0;
-                fsm->low_current_pending = false;
+                retry_load_on(fsm, now_us, commands);
             } else if (fsm->state == LOAD_FSM_NEED_CHARGING &&
                        event->bool_value &&
                        fsm->charging_phase == LOAD_CHARGE_TURNING_ON) {
-                charging_retry_load_on(fsm, now_us, commands);
+                retry_load_on(fsm, now_us, commands);
             } else if (fsm->state == LOAD_FSM_NEED_CHARGING &&
                        !event->bool_value &&
                        fsm->charging_phase == LOAD_CHARGE_TURNING_OFF) {
-                fail_load_off(fsm, now_us, commands);
+                restore_on(fsm, now_us, commands);
             } else if (fsm->state == LOAD_FSM_STOPPING &&
                        !event->bool_value) {
-                fail_load_off(fsm, now_us, commands);
+                restore_on(fsm, now_us, commands);
             }
             return;
 
@@ -493,25 +492,18 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                 return;
             }
             if (event->command_kind == RCMD_LOAD_OUTPUT_ON &&
-                fsm->state == LOAD_FSM_STARTING && !fsm->output_on) {
-                if (fsm->on_retries == 0) {
-                    fsm->output_on = false;
-                    fsm->state = LOAD_FSM_IDLE;
-                    fsm->verification_pending = false;
-                    fsm->action_deadline_us = 0;
-                    fsm->low_current_pending = false;
-                }
-            } else if (event->command_kind == RCMD_LOAD_OUTPUT_ON &&
-                       fsm->state == LOAD_FSM_NEED_CHARGING &&
-                       fsm->charging_phase == LOAD_CHARGE_TURNING_ON) {
-                charging_retry_load_on(fsm, now_us, commands);
+                (fsm->state == LOAD_FSM_STARTING ||
+                 (fsm->state == LOAD_FSM_NEED_CHARGING &&
+                  fsm->charging_phase == LOAD_CHARGE_TURNING_ON))) {
+                /* Submission failures are dispatched inline. Defer the retry. */
+                fsm->on_rejected = true;
             } else if (event->command_kind == RCMD_LOAD_OUTPUT_OFF &&
                        fsm->state == LOAD_FSM_NEED_CHARGING &&
                        fsm->charging_phase == LOAD_CHARGE_TURNING_OFF) {
-                fail_load_off(fsm, now_us, commands);
+                restore_on(fsm, now_us, commands);
             } else if (event->command_kind == RCMD_LOAD_OUTPUT_OFF &&
                        fsm->state == LOAD_FSM_STOPPING) {
-                fail_load_off(fsm, now_us, commands);
+                restore_on(fsm, now_us, commands);
             }
             return;
 
@@ -539,7 +531,8 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                 return;
             }
             if (fsm->state != LOAD_FSM_WORKING ||
-                event->context != MEASURE_PERIODIC) {
+                event->context != MEASURE_PERIODIC ||
+                event->timestamp_us < fsm->recovered_us) {
                 return;
             }
             if (!isfinite(event->voltage_v) || event->voltage_v < 0.0f ||
@@ -614,7 +607,7 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
 
         case RTEVT_DEADLINE_CHECK:
             if (fsm->state == LOAD_FSM_NEED_CHARGING) {
-                if (fsm->charging_deadline_us != 0 &&
+                if (!fsm->action_deadline_us && fsm->charging_deadline_us != 0 &&
                     now_us >= fsm->charging_deadline_us) {
                     if (fsm->charging_phase == LOAD_CHARGE_ON) {
                         charging_start_measurement(fsm, config, now_us,
@@ -650,7 +643,7 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                             request_gpio_verification(fsm, true, now_us,
                                                       commands);
                         } else {
-                            charging_retry_load_on(fsm, now_us, commands);
+                            retry_load_on(fsm, now_us, commands);
                         }
                     } else {
                         request_gpio_verification(fsm, true, now_us,
@@ -665,7 +658,7 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                             request_gpio_verification(fsm, false, now_us,
                                                       commands);
                         } else {
-                            fail_load_off(fsm, now_us, commands);
+                            restore_on(fsm, now_us, commands);
                         }
                     } else {
                         request_gpio_verification(fsm, false, now_us,
@@ -695,7 +688,7 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
                         ++fsm->verification_retries;
                         request_gpio_verification(fsm, false, now_us, commands);
                     } else {
-                        fail_load_off(fsm, now_us, commands);
+                        restore_on(fsm, now_us, commands);
                     }
                 } else {
                     request_gpio_verification(fsm, false, now_us, commands);
