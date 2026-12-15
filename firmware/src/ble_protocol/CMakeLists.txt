@@ -8,6 +8,7 @@ set(SRCS
     "control/load_fsm.c"
     "control/buzzer_fsm.c"
     "control/ble_fsm.c"
+    "control/charging_monitor.c"
     "control/power_manager.c"
     "control/runtime_core.c"
     "control/runtime_events.c"

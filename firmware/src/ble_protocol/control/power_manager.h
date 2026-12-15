@@ -18,6 +18,7 @@ typedef enum {
     POWER_BLOCK_CRITICAL,
     POWER_BLOCK_NEED_CHARGING,
     POWER_BLOCK_REED_DETECTOR,
+    POWER_BLOCK_CHARGING_DETECTION,
 } power_sleep_block_reason_t;
 
 typedef struct {
@@ -29,6 +30,7 @@ typedef struct {
     bool event_pending;
     bool critical_pending;
     bool reed_detection_pending;
+    bool charging_detection_pending;
 } power_snapshot_t;
 
 power_sleep_block_reason_t power_manager_sleep_block_reason(

@@ -33,6 +33,7 @@ firmware/tests/host/test_buzzer_init
 firmware/tests/host/test_event_bus
 firmware/tests/host/test_ina226
 firmware/tests/host/test_load_charging
+firmware/tests/host/test_charging_monitor
 firmware/tests/host/test_reed_detector
 firmware/tests/host/test_runtime_config
 firmware/sdkconfig.old

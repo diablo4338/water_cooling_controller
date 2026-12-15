@@ -25,7 +25,7 @@
 ## BLE when working load
 1. BLE window expires after 60 s, no connected client -> STOPPING, host/controller radio off -> BLE OFF.
 2. WORKING load persists on output hold; device enters periodic Deep Sleep if otherwise eligible.
-3. If client connects before window expiry: stay CONNECTED even after 60 s. On disconnect -> STOPPING **immediately**, never re-advertise automatically.
+3. If client connects before window expiry: stay CONNECTED even after 60 s. On disconnect, stop immediately unless charging or within the post-charge window. See [BLE FSM](03-ble-fsm.md#charging-events).
 4. Button in STOPPING requests BLE restart after the stop finishes. Button in CONNECTED has no BLE effect; it also does not toggle working load.
 
 ## Deep Sleep gate

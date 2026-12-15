@@ -161,5 +161,14 @@ void runtime_core_step(runtime_core_t *core, const runtime_event_t *event,
         if (core->shutdown.request_id && now_us >= core->shutdown.deadline_us)
             core->shutdown.request_id = 0;
     }
+    /* Deliver derived events under the same dispatch lock, before sleep
+     * evaluation. No queue round trip or callback between FSMs. */
+    runtime_event_kind_t transition = charging_monitor_step(
+        &core->charging_monitor, event, now_us);
+    if (transition != RTEVT_NONE) {
+        runtime_event_t notification = runtime_event_make(transition, event->timestamp_us);
+        notification.monotonic_timestamp_us = source_us;
+        ble_fsm_step(&core->ble, &notification, &core->ble_config, source_us, commands);
+    }
     ble_fsm_step(&core->ble, event, &core->ble_config, source_us, commands);
 }

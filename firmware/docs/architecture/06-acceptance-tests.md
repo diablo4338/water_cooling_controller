@@ -25,7 +25,9 @@ Write pure host-runnable tests for each FSM and orchestrator sequence; hardware 
 - First button -> one lazy init; repeated button while STARTING -> no duplicate init.
 - ADVERTISING button -> deadline renewed; old timeout ignored.
 - ADVERTISING expires without clients -> BLE stop fully confirmed, OFF, sleep allowed.
-- ADVERTISING connects -> CONNECTED; CLIENT_DISCONNECTED -> STOPPING always; no advertising restart despite remaining time.
+- ADVERTISING connects -> CONNECTED; CLIENT_DISCONNECTED -> STOPPING for the ordinary timed window.
+- Charging monitor tests cover noise, duplicate samples, context, the exact five-second boundary, missing samples and nonfinite current.
+- BLE lifecycle tests cover held advertising beyond 60 seconds, reconnect, post-charge time remaining, INA failure, restart during shutdown, failed connection and host reset.
 - CONNECTED window timeout -> stay connected; eventual disconnect -> STOPPING.
 - STOPPING press -> pending restart; after BLE_STOPPED -> STARTING exactly once.
 - BLE disconnect submission failure -> stop the session instead of waiting for a callback that was never requested.

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "ble_fsm.h"
+#include "charging_monitor.h"
 #include "buzzer_fsm.h"
 #include "load_fsm.h"
 #include "runtime_commands.h"
@@ -29,6 +30,7 @@ typedef struct {
     load_fsm_t load;
     buzzer_fsm_t buzzer;
     ble_fsm_t ble;
+    charging_monitor_t charging_monitor;
     runtime_measurement_t startup;
     runtime_measurement_t shutdown;
     voltage_warning_t warning;

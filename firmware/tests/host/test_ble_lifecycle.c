@@ -418,6 +418,122 @@ static void test_power_manager_ble_eligibility_and_working_load(void) {
     CHECK(ble_sleep_allowed(&runtime, LOAD_FSM_WORKING));
 }
 
+static void current(test_runtime_t *r, int seconds, float ma) {
+    int64_t now = seconds * 1000000LL;
+    runtime_event_t e = event(RTEVT_INA_SAMPLE_OK, now);
+    e.context = MEASURE_PERIODIC;
+    e.current_ma = ma;
+    e.voltage_v = 7.5f;
+    step(r, e, now);
+}
+
+static void disconnect(test_runtime_t *r, int64_t now) {
+    runtime_event_t e = event(RTEVT_CLIENT_DISCONNECTED, now);
+    e.operation_id = r->core.ble.operation_id;
+    e.conn_handle = r->core.ble.conn_handle;
+    step(r, e, now);
+}
+
+static void test_charge_window(void) {
+    test_runtime_t r;
+    init_runtime(&r);
+    current(&r, 1, -100);
+    CHECK(r.start_count == 0);
+    power_snapshot_t snapshot = {.charging_detection_pending = true};
+    CHECK(power_manager_sleep_block_reason(&snapshot) == POWER_BLOCK_CHARGING_DETECTION);
+    current(&r, 2, -100);
+    sync_host(&r, 2100000);
+    press(&r, 2200000);
+    for (int i = 3; i <= 70; ++i) {
+        current(&r, i, -1);
+        step(&r, event(RTEVT_DEADLINE_CHECK, 0), i * 1000000LL);
+    }
+    CHECK(r.start_count == 1 && r.advertise_count == 1 && r.stop_count == 0);
+    CHECK(ble_fsm_remaining_ms(&r.core.ble, 70000000) == INT32_MAX);
+    connect_client(&r, 2, 70100000);
+    disconnect(&r, 70200000);
+    CHECK(r.advertise_count == 2 && r.stop_count == 0);
+    connect_client(&r, 3, 70300000);
+    for (int i = 71; i <= 76; ++i) current(&r, i, 0);
+    CHECK(r.core.ble.state == BLE_FSM_CONNECTED);
+    CHECK(r.core.ble.window_deadline_us == 136000000);
+    disconnect(&r, 80000000);
+    CHECK(r.advertise_count == 3);
+    step(&r, event(RTEVT_DEADLINE_CHECK, 0), 135999999);
+    CHECK(r.stop_count == 0);
+    step(&r, event(RTEVT_DEADLINE_CHECK, 0), 136000000);
+    CHECK(r.stop_count == 1);
+}
+
+static void test_charge_error(void) {
+    test_runtime_t r;
+    init_runtime(&r);
+    current(&r, 1, -1);
+    current(&r, 2, -1);
+    sync_host(&r, 2100000);
+    step(&r, event(RTEVT_INA_SAMPLE_FAILED, 0), 3000000);
+    CHECK(r.stop_count == 1);
+    current(&r, 4, -1);
+    current(&r, 5, -1);
+    confirm_stop(&r, 5100000);
+    CHECK(r.start_count == 2 && r.core.ble.window_mode == BLE_WINDOW_HELD);
+    sync_host(&r, 5200000);
+    connect_client(&r, 1, 5300000);
+    step(&r, event(RTEVT_INA_SAMPLE_FAILED, 0), 6000000);
+    CHECK(r.disconnect_count == 0 && r.core.ble.state == BLE_FSM_CONNECTED);
+    disconnect(&r, 6100000);
+    CHECK(r.stop_count == 2);
+}
+
+static void test_charge_recovery(void) {
+    test_runtime_t r;
+    init_runtime(&r);
+    current(&r, 1, -1);
+    current(&r, 2, -1);
+    sync_host(&r, 2100000);
+    runtime_event_t e = event(RTEVT_ADV_COMPLETE, 0);
+    e.operation_id = r.core.ble.operation_id;
+    e.request_id = r.core.ble.adv_request_id;
+    step(&r, e, 2200000);
+    step(&r, e, 2300000);
+    CHECK(r.advertise_count == 2 && r.stop_count == 0);
+    e.kind = RTEVT_BLE_HOST_RESET;
+    step(&r, e, 2400000);
+    confirm_stop(&r, 2500000);
+    CHECK(r.start_count == 1 && r.core.ble.state == BLE_FSM_OFF);
+    for (int i = 3; i <= 8; ++i) {
+        current(&r, i, -1);
+        step(&r, event(RTEVT_DEADLINE_CHECK, 0), i * 1000000LL);
+    }
+    CHECK(r.start_count == 2 && r.core.ble.window_mode == BLE_WINDOW_HELD);
+    for (int i = 9; i <= 68; ++i) current(&r, i, -1);
+    step(&r, event(RTEVT_DEADLINE_CHECK, 0), 68000000);
+    CHECK(r.core.ble.state == BLE_FSM_STOPPING);
+}
+
+static void test_charge_resume_and_expiry(void) {
+    test_runtime_t r;
+    init_runtime(&r);
+    step(&r, event(RTEVT_BLE_WINDOW_REQUEST, 0), 1);
+    sync_host(&r, 2);
+    step(&r, event(RTEVT_INA_SAMPLE_FAILED, 0), 3);
+    CHECK(r.core.ble.state == BLE_FSM_ADVERTISING);
+    current(&r, 1, -1);
+    current(&r, 2, -1);
+    for (int i = 3; i <= 8; ++i) current(&r, i, 1);
+    CHECK(r.core.ble.window_deadline_us == 68000000);
+    current(&r, 9, -1);
+    current(&r, 10, -1);
+    CHECK(r.core.ble.window_mode == BLE_WINDOW_HELD);
+    CHECK(r.start_count == 1 && r.advertise_count == 1);
+    for (int i = 11; i <= 16; ++i) current(&r, i, 0);
+    connect_client(&r, 1, 17000000);
+    step(&r, event(RTEVT_DEADLINE_CHECK, 0), 76000000);
+    CHECK(r.core.ble.state == BLE_FSM_CONNECTED);
+    disconnect(&r, 77000000);
+    CHECK(r.stop_count == 1 && r.advertise_count == 1);
+}
+
 typedef void (*test_fn_t)(void);
 
 typedef struct {
@@ -427,6 +543,10 @@ typedef struct {
 
 int main(void) {
     const test_case_t tests[] = {
+        {"charge_window", test_charge_window},
+        {"charge_error", test_charge_error},
+        {"charge_resume_and_expiry", test_charge_resume_and_expiry},
+        {"charge_recovery", test_charge_recovery},
         {"boot_and_one_shot_start", test_boot_and_one_shot_start},
         {"power_on_window", test_power_on_window},
         {"sync_and_advertising_extension",

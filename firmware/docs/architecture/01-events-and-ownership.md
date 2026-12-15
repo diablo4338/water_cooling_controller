@@ -3,17 +3,18 @@
 ## Components
 
 ```
-ADS1115 + thermal-edge detector  ─┐
-INA226 sample adapter             ├──> SERIAL EVENT DISPATCHER ──> Load FSM ──┐
-Timer/deadline scheduler          ┤                         ├──> BLE FSM ───┤
-NimBLE/GAP callbacks              ┤                         └──> Buzzer FSM ┤
-Action completion callbacks       ┘                                         │
-                                                               ACTION EXECUTOR
-                                                                GPIO/INA/BLE/
-                                                               timers/buzzer
-                                                                         │
-                                                               POWER MANAGER
-                                                               Deep Sleep gate
+ADS1115 + thermal-edge detector ─┐
+INA226 sample adapter            ├──> SERIAL EVENT DISPATCHER ──┬──> Load FSM ───┐
+Timer/deadline scheduler         ┤              ▲              ├──> BLE FSM ────┤
+NimBLE/GAP callbacks             ┤              │              ├──> Buzzer FSM ─┤
+Action completion callbacks      ┘              └── events ──┐ └──> Charging    │
+                                                            └────── Monitor     ▼
+                                                                       ACTION EXECUTOR
+                                                                       GPIO/INA/BLE/
+                                                                       timers/buzzer
+                                                                              │
+                                                                       POWER MANAGER
+                                                                       Deep Sleep gate
 ```
 
 FSM steps are deterministic state + event -> next state + *commands*. Hardware callbacks and timers **publish events only**, do not call other FSMs or directly enter Deep Sleep. All events/state mutations serialized in one worker context. Use a bounded queue or equivalent serializing mechanism for asynchronous producers; non-blocking ISR publication. Ordering across simultaneous producers must not be relied on for correctness.
@@ -69,6 +70,8 @@ A combined INA226 sample can be represented as one `INA_SAMPLE_OK` with both val
 | Thermal detector (ADS1115) | `THERMAL_BUTTON_PRESSED` | Load, BLE | One rising edge; skip invalid ADS readings; no implicit repeat |
 | INA226 adapter | `INA_SAMPLE_OK` | Load for current; Buzzer for requested voltage | Correlated request id/context; only valid finite values |
 | INA226 adapter | `INA_SAMPLE_FAILED` | Load and Buzzer | Load resets low-current pending; Buzzer decides from operation context |
+| INA226 adapter and scheduler | Periodic samples, failures and deadline checks | Charging Monitor | Dispatcher correlates periodic request IDs before delivery |
+| Charging Monitor | `CHARGING_STARTED`, `CHARGING_FINISHED`, `CHARGING_DETECTION_FAILED` | BLE FSM | Deliver synchronously under the dispatcher lock before sleep evaluation |
 | Load GPIO executor | `LOAD_GPIO_APPLIED/FAILED` | Load, Buzzer (via dispatcher) | Notify after hardware action; failed ON must not trigger startup success |
 | Timer scheduler | `SETTLE_ELAPSED`, `WINDOW_EXPIRED`, `DEADLINE_CHECK` | Buzzer, BLE, Load | Check current deadline/token when delivered; discard stale timer events |
 | NimBLE host sync | `BLE_READY` | BLE | Only accepted in matching STARTING generation |
@@ -77,6 +80,16 @@ A combined INA226 sample can be represented as one `INA_SAMPLE_OK` with both val
 | Buzzer executor | `BEEP_FINISHED` | Buzzer | One completion per pattern ID |
 | Buzzer FSM | `BUZZER_DONE(reason, operation_id)` | Load | `SHUTDOWN` completion unblocks physical load OFF; `STARTUP` merely completes the cue |
 | Dispatcher/action executor | `ACTION_FAILED(command_kind, operation_id, request_id)` | Owning FSM | Report rejected submissions and timer/buzzer execution failures; never synthesize hardware success |
+
+The Charging Monitor owns charge detection independently of the load's
+`NEED_CHARGING` indication. It consumes signed current from periodic measurements.
+Two consecutive negative samples confirm charging. A single negative sample
+blocks sleep until confirmation, rejection or timeout. During detection the
+scheduler requests measurements at 1 Hz even during the low-battery indication.
+The first nonnegative sample starts a five-second interval. A negative sample
+cancels it. Only a fresh nonnegative measurement can confirm completion.
+Periodic requests time out after 1.5 s. A three-second gap in active detection,
+a failed measurement or nonfinite current invalidates detection.
 
 ## Critical rules
 - `REQUEST_ID`: unique within uptime; late/stale voltage results must never change another operation or cause a beep.

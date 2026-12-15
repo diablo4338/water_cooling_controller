@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /*
- * Events exchanged by the three runtime FSMs.  The pairing/auth FSM in
+ * Events exchanged by the runtime FSMs.  The pairing/auth FSM in
  * pairing/state.h is a separate state machine and deliberately uses a
  * different event type.
  */
@@ -42,6 +42,9 @@ typedef enum {
     RTEVT_POWER_ON,
     RTEVT_LOAD_RESTORE_FAILED, /* bool_value confirms emergency ON */
     RTEVT_UNRECOGNIZED_REBOOT,
+    RTEVT_CHARGING_STARTED,
+    RTEVT_CHARGING_FINISHED,
+    RTEVT_CHARGING_DETECTION_FAILED,
 } runtime_event_kind_t;
 
 #define RUNTIME_ERROR_ACTION_REJECTED (-1)

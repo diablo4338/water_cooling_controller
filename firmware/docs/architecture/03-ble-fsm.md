@@ -11,13 +11,24 @@ States `OFF`, `STARTING`, `ADVERTISING`, `CONNECTED`, `STOPPING`, optional `ERRO
 | ADVERTISING | THERMAL_BUTTON_PRESSED | ADVERTISING | Extend 60 s deadline |
 | ADVERTISING | CLIENT_CONNECTED | CONNECTED | Cancel/stop advertising; capture active connection |
 | ADVERTISING | WINDOW_EXPIRED, validated current deadline | STOPPING | Stop advertising and host/controller safely |
-| ADVERTISING | ADV_COMPLETE without connection | STOPPING | Do not restart advertising silently |
-| CONNECTED | WINDOW_EXPIRED | CONNECTED | Leave client connected; do not resume advertising later |
+| ADVERTISING | ADV_COMPLETE without connection | ADVERTISING or STOPPING | Resume advertising while held or within the post-charge window, otherwise stop |
+| CONNECTED | WINDOW_EXPIRED | CONNECTED | Leave client connected until disconnect |
 | CONNECTED | THERMAL_BUTTON_PRESSED | CONNECTED | Ignore for BLE |
-| CONNECTED | CLIENT_DISCONNECTED | **STOPPING** | **Always stop, even if 60 s not elapsed.** Never restart adv on disconnect |
+| CONNECTED | CLIENT_DISCONNECTED | ADVERTISING or STOPPING | Resume only during charging or within the remaining post-charge window |
 | STOPPING | THERMAL_BUTTON_PRESSED | STOPPING | Record restart requested |
 | STOPPING | BLE_STOPPED | OFF or STARTING | OFF if no pending press; else STARTING with fresh window |
 | STOPPING | BLE_STOP_FAILED | ERROR | Bounded recovery or safe restart, no premature sleep |
+
+## Charging events
+
+BLE owns a single window. `CHARGING_STARTED` opens or holds it without
+extending the separate host startup watchdog or enabling automatic pairing.
+`CHARGING_FINISHED` restores a 60-second deadline measured from confirmation,
+including time spent connected. `CHARGING_DETECTION_FAILED` cancels a held
+or post-charge window immediately. An ordinary timed window remains available.
+Neither event disconnects an active client. If the stack resets while a window
+is held, retry after confirmed shutdown and five seconds of backoff while awake.
+After deep sleep, detection starts from fresh measurements.
 
 The **GPIO19 physical pairing/reset button** is distinct from the thermal button and retains original global reset/pairing semantics. Verify its BLE window interaction separately; no regression of stored trust credentials or pairing protocol.
 

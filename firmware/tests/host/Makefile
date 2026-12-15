@@ -15,6 +15,7 @@ SOURCES := \
 	$(CONTROL_DIR)/buzzer_fsm.c \
 	$(CONTROL_DIR)/ble_fsm.c \
 	$(CONTROL_DIR)/power_manager.c \
+	$(CONTROL_DIR)/charging_monitor.c \
 	$(CONTROL_DIR)/runtime_core.c \
 	$(CONTROL_DIR)/load_state.c
 
@@ -31,12 +32,13 @@ RUNTIME_CONFIG_TARGET := test_runtime_config
 
 .PHONY: all test clean
 
-all: $(TARGET) $(EVENT_BUS_TARGET) $(BLE_LIFECYCLE_TARGET) $(ACTION_EXECUTOR_TARGET) $(BUZZER_INIT_TARGET) $(BOOT_TARGET) $(REED_DETECTOR_TARGET) $(LOAD_CHARGING_TARGET) $(RUNTIME_CONFIG_TARGET)
+all: test_charging_monitor $(TARGET) $(EVENT_BUS_TARGET) $(BLE_LIFECYCLE_TARGET) $(ACTION_EXECUTOR_TARGET) $(BUZZER_INIT_TARGET) $(BOOT_TARGET) $(REED_DETECTOR_TARGET) $(LOAD_CHARGING_TARGET) $(RUNTIME_CONFIG_TARGET)
 
 $(TARGET): $(SOURCES) $(wildcard $(CONTROL_DIR)/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -pthread -o $@ $(SOURCES) $(LDLIBS)
 
-test: $(TARGET)
+test: $(TARGET) test_charging_monitor
+	./test_charging_monitor
 	./$(TARGET)
 	$(MAKE) $(BLE_LIFECYCLE_TARGET)
 	./$(BLE_LIFECYCLE_TARGET)
@@ -68,8 +70,8 @@ $(LOAD_CHARGING_TARGET): test_load_charging.c $(CONTROL_DIR)/runtime_events.c $(
 $(RUNTIME_CONFIG_TARGET): test_runtime_config.c $(CONTROL_DIR)/runtime_config.c $(CONTROL_DIR)/runtime_config.h stubs/nvs.h stubs/freertos/portmacro.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ test_runtime_config.c $(CONTROL_DIR)/runtime_config.c $(LDLIBS)
 
-$(BLE_LIFECYCLE_TARGET): test_ble_lifecycle.c $(CONTROL_DIR)/runtime_events.c $(CONTROL_DIR)/load_fsm.c $(CONTROL_DIR)/buzzer_fsm.c $(CONTROL_DIR)/ble_fsm.c $(CONTROL_DIR)/power_manager.c $(CONTROL_DIR)/runtime_core.c $(wildcard $(CONTROL_DIR)/*.h)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ test_ble_lifecycle.c $(CONTROL_DIR)/runtime_events.c $(CONTROL_DIR)/load_fsm.c $(CONTROL_DIR)/buzzer_fsm.c $(CONTROL_DIR)/ble_fsm.c $(CONTROL_DIR)/power_manager.c $(CONTROL_DIR)/runtime_core.c $(LDLIBS)
+$(BLE_LIFECYCLE_TARGET): test_ble_lifecycle.c $(filter-out test_runtime_fsm.c,$(SOURCES)) $(wildcard $(CONTROL_DIR)/*.h)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
 $(EVENT_BUS_TARGET): test_event_bus.c ../../src/ble_protocol/app/event_bus.c $(filter-out test_runtime_fsm.c,$(SOURCES))
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -89,4 +91,7 @@ $(BOOT_TARGET): test_boot.c $(APP_DIR)/main.c $(APP_DIR)/load_runtime.c $(APP_DI
 	$(CC) $(CPPFLAGS) -I../../src/ble_protocol/pairing $(CFLAGS) -DNDEBUG -ffunction-sections -fdata-sections $(LDFLAGS) -Wl,--gc-sections,--wrap=runtime_core_step -o $@ $(filter-out $(APP_DIR)/load_runtime.c,$(filter %.c,$^)) $(LDLIBS)
 
 clean:
-	rm -f $(TARGET) $(EVENT_BUS_TARGET) $(INA226_TARGET) $(BLE_LIFECYCLE_TARGET) $(ACTION_EXECUTOR_TARGET) $(BUZZER_INIT_TARGET) $(BOOT_TARGET) $(REED_DETECTOR_TARGET) $(LOAD_CHARGING_TARGET) $(RUNTIME_CONFIG_TARGET)
+	rm -f test_charging_monitor $(TARGET) $(EVENT_BUS_TARGET) $(INA226_TARGET) $(BLE_LIFECYCLE_TARGET) $(ACTION_EXECUTOR_TARGET) $(BUZZER_INIT_TARGET) $(BOOT_TARGET) $(REED_DETECTOR_TARGET) $(LOAD_CHARGING_TARGET) $(RUNTIME_CONFIG_TARGET)
+
+test_charging_monitor: test_charging_monitor.c $(CONTROL_DIR)/charging_monitor.c $(CONTROL_DIR)/charging_monitor.h $(CONTROL_DIR)/runtime_events.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)

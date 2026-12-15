@@ -84,7 +84,8 @@ esp_err_t gpio_isr_handler_add(gpio_num_t pin, void (*handler)(void *), void *ar
 bool event_bus_init(void) { return failure != EVENT_BUS; }
 bool event_bus_publish_isr(const runtime_event_t *event) { return true; }
 bool action_executor_init(void) { return failure != EXECUTOR; }
-int64_t esp_timer_get_time(void) { return 1; }
+static int64_t clock_us = 1;
+int64_t esp_timer_get_time(void) { return clock_us; }
 esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *out) {
     if ((failure == TERM_TIMER && out == &g_term_timer) ||
         (failure == PAIR_TIMER && out == &g_pair_timer)) return ESP_ERR_NO_MEM;
@@ -276,6 +277,45 @@ static bool run_case(void) {
     return passed;
 }
 
+static void test_charge_dispatch(void) {
+    failure = RESUME_IDLE;
+    locked = true;
+    runtime_core_init(&s_core, NULL, NULL, NULL, false, false, 0, false, false, 0);
+    REQUIRE(buzzer_fsm_init(&s_core.buzzer, &buzzer_io));
+    runtime_event_t e = runtime_event_make(RTEVT_INA_SAMPLE_OK, clock_us);
+    e.context = MEASURE_PERIODIC;
+    e.current_ma = -2.0f;
+    e.voltage_v = 7.5f;
+    s_next_periodic_us = 5000000;
+    s_periodic_pending = true;
+    s_periodic_request_id = 1;
+    e.request_id = 1;
+    process_event_locked(&e);
+    power_snapshot_t snapshot;
+    load_runtime_get_power_snapshot(&snapshot);
+    REQUIRE(snapshot.charging_detection_pending && !starts);
+    REQUIRE(s_next_periodic_us == clock_us + PERIODIC_INTERVAL_US);
+    clock_us = s_next_periodic_us;
+    s_periodic_pending = true;
+    s_periodic_request_id = 2;
+    process_event_locked(&e); /* duplicate from previous request */
+    REQUIRE(!starts && s_periodic_pending);
+    e.request_id = 2;
+    process_event_locked(&e);
+    REQUIRE(starts == 1 && !activations && !s_periodic_pending);
+    REQUIRE(s_core.ble.window_mode == BLE_WINDOW_HELD);
+    s_periodic_pending = true;
+    s_periodic_request_id = 3;
+    s_periodic_deadline_us = clock_us + INA_MEASURE_TIMEOUT_US;
+    s_next_periodic_us = s_next_sleep_us = INT64_MAX;
+    clock_us = s_periodic_deadline_us;
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(!s_periodic_pending && s_core.ble.state == BLE_FSM_STOPPING);
+    e.request_id = 3;
+    process_event_locked(&e);
+    REQUIRE(s_core.charging_monitor.state == CHARGING_MONITOR_IDLE);
+}
+
 int main(void) {
     const struct rlimit no_core = {0, 0};
     if (setrlimit(RLIMIT_CORE, &no_core)) return EXIT_FAILURE;
@@ -294,6 +334,8 @@ int main(void) {
             ++cases;
         }
     }
+    test_charge_dispatch();
+    ++cases;
     printf("Boot: %u NDEBUG cases passed\n", cases);
     return EXIT_SUCCESS;
 }

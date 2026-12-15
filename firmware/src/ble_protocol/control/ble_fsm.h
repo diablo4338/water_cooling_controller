@@ -20,8 +20,17 @@ typedef struct {
     int64_t window_us;
 } ble_fsm_config_t;
 
+typedef enum {
+    BLE_WINDOW_TIMED = 0,
+    BLE_WINDOW_HELD,
+    BLE_WINDOW_AFTER_CHARGE,
+} ble_window_mode_t;
+
 typedef struct {
     ble_fsm_state_t state;
+    ble_window_mode_t window_mode;
+    int64_t startup_deadline_us;
+    int64_t retry_at_us;
     int64_t window_deadline_us;
     int64_t stop_deadline_us;
     uint32_t operation_id;       /* current start generation */

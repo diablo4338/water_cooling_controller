@@ -106,6 +106,7 @@ static bool s_boot_measurement_pending;
 static bool s_event_bus_fault_reported;
 static int64_t s_boot_started_us;
 static bool s_periodic_pending;
+static int64_t s_periodic_deadline_us;
 static uint32_t s_periodic_request_id;
 static bool s_sleep_requested;
 
@@ -336,7 +337,9 @@ static void apply_commands_locked(const runtime_command_list_t *commands,
 
     for (uint8_t i = 0; i < commands->count; ++i) {
         const runtime_command_t *command = &commands->items[i];
+        /* A charging notification alone must not open a pairing session. */
         if (command->kind == RCMD_BLE_START &&
+            command->allow_auto_pair &&
             !fsm_is_paired() && !pair_mode_is_active()) {
             if (!pair_mode_activate()) {
                 ESP_LOGW(TAG, "pairing mode activation failed");
@@ -462,6 +465,11 @@ static void process_event_locked(const runtime_event_t *event) {
     runtime_command_list_t commands;
     runtime_command_list_init(&commands);
     runtime_core_step(&s_core, event, monotonic_now_us, &commands);
+    if (event->kind == RTEVT_INA_SAMPLE_OK && event->context == MEASURE_PERIODIC &&
+        s_core.charging_monitor.state == CHARGING_MONITOR_CONFIRMING &&
+        s_next_periodic_us > now_us + PERIODIC_INTERVAL_US) {
+        s_next_periodic_us = now_us + PERIODIC_INTERVAL_US;
+    }
     if (s_reed_detector.active &&
         s_core.load.state != LOAD_FSM_IDLE &&
         s_core.load.state != LOAD_FSM_NEED_CHARGING &&
@@ -581,6 +589,7 @@ static void periodic_cycle_locked(int64_t now_us) {
         request.request_id = runtime_event_next_id();
         request.context = MEASURE_PERIODIC;
         s_periodic_pending = true;
+        s_periodic_deadline_us = esp_timer_get_time() + INA_MEASURE_TIMEOUT_US;
         s_periodic_request_id = request.request_id;
         if (!action_executor_submit(&request)) {
             ESP_LOGW(TAG, "periodic INA request not submitted");
@@ -626,10 +635,19 @@ static void maybe_request_sleep_locked(int64_t now_us) {
 static void scheduler_locked(int64_t wall_now_us, int64_t monotonic_now_us) {
     handle_pair_button_locked(wall_now_us);
 
+    if (s_periodic_pending && monotonic_now_us >= s_periodic_deadline_us) {
+        runtime_event_t failed = runtime_event_make(RTEVT_INA_SAMPLE_FAILED, wall_now_us);
+        failed.context = MEASURE_PERIODIC;
+        failed.request_id = s_periodic_request_id;
+        failed.monotonic_timestamp_us = monotonic_now_us;
+        failed.error = ESP_ERR_TIMEOUT;
+        process_event_locked(&failed);
+    }
     if (wall_now_us >= s_next_periodic_us) {
         runtime_config_t config;
         runtime_config_get(&config);
-        int64_t interval_us = s_core.load.state == LOAD_FSM_NEED_CHARGING
+        int64_t interval_us = s_core.load.state == LOAD_FSM_NEED_CHARGING &&
+                              s_core.charging_monitor.state == CHARGING_MONITOR_IDLE
             ? (int64_t)config.deep_sleep_ms * 1000LL : PERIODIC_INTERVAL_US;
         s_next_periodic_us = wall_now_us + interval_us;
         periodic_cycle_locked(wall_now_us);
@@ -883,6 +901,8 @@ void load_runtime_get_power_snapshot(power_snapshot_t *out) {
     out->ble_state = s_core.ble.state;
     out->load_state = s_core.load.state;
     out->buzzer_state = buzzer_fsm_state(&s_core.buzzer);
+    out->charging_detection_pending =
+        s_core.charging_monitor.state == CHARGING_MONITOR_CONFIRMING;
     out->charging_sleepable = load_fsm_charging_sleepable(&s_core.load);
     out->action_pending = action_executor_pending() > 0 || s_periodic_pending ||
                           s_core.startup.request_id || s_core.shutdown.request_id;
@@ -984,6 +1004,7 @@ bool load_runtime_prepare_sleep(void) {
     }
 
     if (s_core.ble.state != BLE_FSM_OFF ||
+        s_core.charging_monitor.state == CHARGING_MONITOR_CONFIRMING ||
         s_core.load.state == LOAD_FSM_STARTING ||
         s_core.load.state == LOAD_FSM_STOPPING ||
         s_core.load.state == LOAD_FSM_ERROR ||

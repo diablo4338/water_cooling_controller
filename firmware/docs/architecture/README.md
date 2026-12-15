@@ -13,15 +13,15 @@ Read in order:
 6. `06-acceptance-tests.md`: mandatory tests and acceptance criteria.
 
 ## Non-negotiable rules
-- **Three FSMs:** Load, BLE and Buzzer. Event dispatcher routes messages; hardware/action executor performs side effects; Power Manager alone decides Deep Sleep.
+- Load, BLE, Buzzer and Charging Monitor each own their state. Event dispatcher routes messages; hardware/action executor performs side effects; Power Manager alone decides Deep Sleep.
 - Load and BLE independently receive a **new thermal-button press**. Do not conflate with the physical GPIO19 pairing/reset button.
-- Start without initializing BLE unless a button event opens a window. Idle wake: take measurements then sleep; preserve 5-second configurable sleep behavior.
+- Open BLE on power-on, a button request or confirmed charging. On idle wake, wait for the next measurement if charging confirmation is pending.
 - Load output remains powered during Deep Sleep if `WORKING`; `WORKING` does **not** block sleep.
 - On load enable: assert output **first**, wait **1000 ms**, request a **fresh** INA226 measurement, select signal and play it.
 - On load disable: while output is **still on**, obtain fresh voltage (or handle read failure), run any configured shutdown signal, **then** deassert output. Do not infer voltage from an earlier pre-transition sample.
 - A failed INA226 measurement becomes an event; it must **never** be interpreted as zero/low current or low battery.
 - **Only a startup/button-triggered measurement error** produces one **three-short-beep pattern**. Periodic errors are silent. Shutdown measurement errors never produce the three-beep error pattern and must not prevent completing shutdown.
-- BLE `CONNECTED + CLIENT_DISCONNECTED → STOPPING` **unconditionally**. Do not advertise again on disconnect, even if a window remains.
+- On disconnect, resume advertising during charging and for the remaining part of the 60-second post-charge window. Otherwise stop BLE.
 - No infinite timer waits or duplicate signals from duplicate/late results. Do not enter Deep Sleep with pending load transitions, buzzer activity, or an active BLE session.
 - Do not change pairing credentials, security behavior, protocol, public API, thresholds or hardware pin assignments incidentally.
 
