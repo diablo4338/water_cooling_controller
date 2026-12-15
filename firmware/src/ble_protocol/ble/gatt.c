@@ -230,7 +230,7 @@ static int gatt_write_keep_alive(uint16_t conn_handle, uint16_t attr_handle,
 
 static uint16_t config_result_attr_handle;
 static uint8_t last_config_result[RUNTIME_CONFIG_RESULT_SIZE] = {
-    RUNTIME_CONFIG_VERSION, 0, 0, CONFIG_STATUS_OK, CONFIG_FIELD_NONE
+    0, 0, CONFIG_STATUS_OK, CONFIG_FIELD_NONE
 };
 
 static int gatt_read_runtime_config(uint16_t conn_handle, uint16_t attr_handle,

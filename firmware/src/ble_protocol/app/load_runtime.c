@@ -191,10 +191,7 @@ static void refresh_configs(void) {
     runtime_config_get(&config);
 
     s_load_config.low_current_ma = (float)config.idle_current_ma;
-    /* TODO (next client release): buzzer_threshold_mv also controls entry to
-     * and exit from NEED_CHARGING even when sound is disabled. Coordinate
-     * firmware and client changes to clarify or split this shared threshold. */
-    s_load_config.low_voltage_v = (float)config.buzzer_threshold_mv / 1000.0f;
+    s_load_config.low_voltage_v = (float)config.low_voltage_threshold_mv / 1000.0f;
     s_load_config.low_current_timeout_us =
         (int64_t)config.idle_timeout_s * 1000000LL;
     s_load_config.need_charging_confirm_us = 5000000LL;
@@ -204,7 +201,7 @@ static void refresh_configs(void) {
 
     s_buzzer_config = (buzzer_fsm_config_t) {
         .enabled = config.buzzer_enabled != 0,
-        .threshold_mv = config.buzzer_threshold_mv,
+        .threshold_mv = config.low_voltage_threshold_mv,
         .low_delay_s = config.buzzer_low_delay_s,
         .button_ms = config.buzzer_button_ms,
         .low_ms = config.buzzer_low_ms,

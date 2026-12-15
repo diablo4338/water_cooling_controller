@@ -1,13 +1,17 @@
-## Sleep type, protocol v7
+# BLE controller settings
 
-Runtime configuration now uses version 7 and a 35-byte payload. Bytes 0–33 retain
-the v6 layout. Byte 34 is `sleep_type`, an unsigned byte with values
+Update the Android client and controller firmware together. The configuration
+characteristic carries a fixed 34-byte packet. The first two bytes identify
+the request and the remaining 32 bytes hold the settings. The response is
+four bytes. Neither packet carries a version number.
+
+## Sleep type
+
+Byte 33 is `sleep_type`, an unsigned byte with values
 `0` for deep sleep and `1` for light sleep. The default is deep sleep.
 Use a “Тип сна” selector with “Тяжёлый” and “Лёгкий” choices.
 Invalid values return `CONFIG_STATUS_RANGE` with field ID 17.
 The existing `deep_sleep_ms` interval applies to both modes.
-Result messages also carry version 7. Clients must send the complete v7 payload.
-Stored v6 NVS settings are loaded with deep sleep selected.
 
 Light sleep stops NimBLE using `nimble_port_stop()`, waits for the host loop
 to return, deletes its FreeRTOS task, then calls `nimble_port_deinit()`.
@@ -20,20 +24,15 @@ References
 - [ESP-IDF 5.4 sleep modes](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32c3/api-reference/system/sleep_modes.html)
 - [ESP-IDF 5.4 NimBLE API](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32c3/api-reference/bluetooth/nimble/index.html)
 
-The remaining sections describe the preceding v6 layout.
-
-# BLE client configuration changes
-
-This document describes the implemented firmware protocol in configuration
-version 6. The main BLE service UUID is
+The main BLE service UUID is
 `0814951d-ca1b-4581-b1af-9c4f2ca96e90`.
 
 ## Characteristics
 
 | Purpose | UUID | Properties | Payload |
 |---|---|---|---|
-| Runtime configuration | `dc881986-aada-4764-bfb9-d79326a6c03a` | Read, Write | Versioned configuration blob, 34 bytes in v6 |
-| Configuration result | `11d1283c-ad34-406d-9d96-7a11c69db086` | Read, Notify | 5-byte result |
+| Runtime configuration | `dc881986-aada-4764-bfb9-d79326a6c03a` | Read, Write | 34-byte packet |
+| Configuration result | `11d1283c-ad34-406d-9d96-7a11c69db086` | Read, Notify | 4-byte result |
 | Load state metric | `a1b2c3d4-0b1c-4a2b-9c3d-4e5f60718281` | Read, Notify | One-byte state value |
 
 Configuration access requires the existing authenticated data-access
@@ -42,30 +41,30 @@ written separately. A successful write is persisted to NVS before the active
 configuration changes. The result characteristic also sends a notification
 after each write.
 
-## Configuration version and wire layout
+## Configuration wire layout
 
-Configuration v6 is 34 bytes and is the only supported format. All multibyte
+All multibyte
 integers are unsigned and little-endian. Offsets are zero-based.
 
-| Offset | Size | Field / header | Type | v6 behavior |
+| Offset | Size | Field / header | Type | Behavior |
 |---:|---:|---|---|---|
-| 0 | 1 | `version` | `uint8` | Must be `6` for v6 writes |
-| 1 | 2 | `request_id` | `uint16` | Client correlation ID; echoed in the result |
-| 3 | 2 | `idle_current_ma` | `uint16` | Existing field; idle and charging current threshold |
-| 5 | 2 | `voltage_min_mv` | `uint16` | Existing field; battery display lower voltage bound |
-| 7 | 2 | `voltage_max_mv` | `uint16` | Existing field |
-| 9 | 4 | `idle_timeout_s` | `uint32` | Existing field |
-| 13 | 2 | `button_delta_deci_c` | `uint16` | Existing field |
-| 15 | 2 | `deep_sleep_ms` | `uint16` | Existing field |
-| 17 | 2 | `buzzer_threshold_mv` | `uint16` | Existing field |
-| 19 | 2 | `buzzer_low_delay_s` | `uint16` | Existing field |
-| 21 | 2 | `buzzer_button_ms` | `uint16` | Existing field |
-| 23 | 2 | `buzzer_low_ms` | `uint16` | Existing field |
-| 25 | 2 | `buzzer_combined_ms` | `uint16` | Existing field |
-| 27 | 1 | `buzzer_enabled` | `uint8` | Existing field; `0` or `1` |
-| 28 | 2 | `charging_blink_interval_ms` | `uint16` | Duration of each ON and OFF phase |
-| 30 | 2 | `wheel_min_speed_deci_kmh` | `uint16` | Speed stored in 0.1 km/h units |
-| 32 | 2 | `wheel_circumference_mm` | `uint16` | Circumference in mm |
+| 0 | 2 | `request_id` | `uint16` | Client correlation ID; echoed in the result |
+| 2 | 2 | `idle_current_ma` | `uint16` | Existing field; idle and charging current threshold |
+| 4 | 2 | `voltage_min_mv` | `uint16` | Existing field; battery display lower voltage bound |
+| 6 | 2 | `voltage_max_mv` | `uint16` | Existing field |
+| 8 | 4 | `idle_timeout_s` | `uint32` | Existing field |
+| 12 | 2 | `button_delta_deci_c` | `uint16` | Existing field |
+| 14 | 2 | `deep_sleep_ms` | `uint16` | Existing field |
+| 16 | 2 | `low_voltage_threshold_mv` | `uint16` | Low-battery sound and blinking |
+| 18 | 2 | `buzzer_low_delay_s` | `uint16` | Existing field |
+| 20 | 2 | `buzzer_button_ms` | `uint16` | Existing field |
+| 22 | 2 | `buzzer_low_ms` | `uint16` | Existing field |
+| 24 | 2 | `buzzer_combined_ms` | `uint16` | Existing field |
+| 26 | 1 | `buzzer_enabled` | `uint8` | Existing field; `0` or `1` |
+| 27 | 2 | `charging_blink_interval_ms` | `uint16` | Duration of each ON and OFF phase |
+| 29 | 2 | `wheel_min_speed_deci_kmh` | `uint16` | Speed stored in 0.1 km/h units |
+| 31 | 2 | `wheel_circumference_mm` | `uint16` | Circumference in mm |
+| 33 | 1 | `sleep_type` | `uint8` | 0 deep, 1 light |
 
 ### Configuration parameters
 
@@ -93,7 +92,7 @@ also be greater than `voltage_min_mv`.
 | `idle_timeout_s` | Existing low-current idle shutdown delay, seconds | `uint32`, 4 bytes | 300 | 0–4294967295 | “Idle timeout”, numeric seconds input |
 | `button_delta_deci_c` | Existing thermal-button threshold delta, 0.1 °C | `uint16`, 2 bytes | 20 | 0–65535 | “Button temperature delta”, numeric 0.1 °C input |
 | `deep_sleep_ms` | Existing timer wake interval, ms | `uint16`, 2 bytes | 5000 | 0–65535 | “Sleep interval”, numeric ms input |
-| `buzzer_threshold_mv` | Existing buzzer battery threshold, mV | `uint16`, 2 bytes | 7000 | 0–65535 | “Buzzer voltage threshold”, numeric mV input |
+| `low_voltage_threshold_mv` | Shared low-voltage threshold, mV | `uint16`, 2 bytes | 7000 | 0–65535 | Battery section, volts with three decimal places |
 | `buzzer_low_delay_s` | Existing low-voltage buzzer delay, seconds | `uint16`, 2 bytes | 10 | 0–65535 | “Low-voltage buzzer delay”, numeric seconds input |
 | `buzzer_button_ms` | Existing button buzzer duration, ms | `uint16`, 2 bytes | 500 | 0–65535 | “Button beep duration”, numeric ms input |
 | `buzzer_low_ms` | Existing low-voltage buzzer duration, ms | `uint16`, 2 bytes | 1000 | 0–65535 | “Low-voltage beep duration”, numeric ms input |
@@ -102,6 +101,7 @@ also be greater than `voltage_min_mv`.
 | `charging_blink_interval_ms` | Duration of each NEED_CHARGING ON phase and each OFF phase, ms | `uint16`, 2 bytes | 200 | 200–60000 | “Charging blink interval”, numeric ms input |
 | `wheel_min_speed_deci_kmh` | Minimum speed to confirm motion, in 0.1 km/h (100 means 10.0 km/h) | `uint16`, 2 bytes | 100 | 10–1200 (1.0–120.0 km/h) | “Minimum wheel speed”, decimal km/h input converted to tenths |
 | `wheel_circumference_mm` | Wheel circumference used for one-revolution timing, mm | `uint16`, 2 bytes | 2220 | 900-10000 | Wheel circumference, numeric mm input |
+| `sleep_type` | Sleep mode | `uint8`, 1 byte | 0 | 0 or 1 | Deep or light sleep |
 
 ### Global buzzer switch
 
@@ -115,10 +115,12 @@ awake, in which case the same local check applies. Re-enabling permits normal
 execution of any remaining commands; there is no special stale-command filter.
 See the [buzzer contract](../firmware/docs/architecture/04-buzzer-fsm.md).
 
-The NEED_CHARGING entry thresholds are the existing `buzzer_threshold_mv`
+The Battery section keeps the low-voltage threshold editable when sound is off.
+The same value controls blinking and low-voltage sounds. A zero value disables both.
+The NEED_CHARGING entry thresholds are the existing `low_voltage_threshold_mv`
 and `idle_current_ma` settings; there are no duplicate threshold fields.
 `voltage_min_mv` is the battery display lower bound, not the charging-state
-threshold. A zero `buzzer_threshold_mv` disables low-voltage entry. Low voltage and low current must both be confirmed for five
+threshold. A zero `low_voltage_threshold_mv` disables low-voltage entry. Low voltage and low current must both be confirmed for five
 seconds of RTC-backed wall time, including Deep Sleep between valid samples.
 The pending confirmation and its start timestamp survive timer wakeups. A failed
 reading or a valid sample outside either low threshold resets confirmation;
@@ -126,7 +128,7 @@ time without measurements is not independently treated as a low reading.
 The current condition uses absolute measured current and is strictly
 below the threshold. Invalid or missing measurements do not count as low.
 NEED_CHARGING returns to WORKING when a fresh correlated ON-phase measurement
-has voltage at/above the current `buzzer_threshold_mv` or absolute current above
+has voltage at/above the current `low_voltage_threshold_mv` or absolute current above
 `idle_current_ma`. Lowering the threshold through BLE takes effect on that next
 measurement; setting it to zero also permits recovery. Periodic readings during
 blink phases and stale results cannot trigger recovery.
@@ -144,14 +146,13 @@ extend its advertising window.
 
 ## Configuration result payload
 
-The result is five bytes:
+The result uses four bytes.
 
 | Offset | Size | Field | Encoding |
 |---:|---:|---|---|
-| 0 | 1 | `version` | `uint8`, currently `6` |
-| 1 | 2 | `request_id` | `uint16`, little-endian |
-| 3 | 1 | `status` | `uint8`: `0` OK, `1` format, `2` range, `4` voltage ordering, `5` NVS/flash failure |
-| 4 | 1 | `field` | `uint8`: `0` none, `1` idle current, `2` min voltage, `3` max voltage, `4` idle timeout, `5` button delta, `7` sleep interval, `8` buzzer threshold, `9` low delay, `10` button duration, `11` low duration, `12` combined duration, `13` buzzer enabled, `14` charging blink interval, `15` wheel minimum speed, `16` wheel circumference |
+| 0 | 2 | `request_id` | `uint16`, little-endian |
+| 2 | 1 | `status` | `uint8`: `0` OK, `1` format, `2` range, `4` voltage ordering, `5` NVS/flash failure |
+| 3 | 1 | `field` | `uint8`: `0` none, `1` idle current, `2` min voltage, `3` max voltage, `4` idle timeout, `5` button delta, `7` sleep interval, `8` low-voltage threshold, `9` low delay, `10` button duration, `11` low duration, `12` combined duration, `13` buzzer enabled, `14` charging blink interval, `15` wheel minimum speed, `16` wheel circumference, `17` sleep type |
 
 ## Load state metric
 
@@ -170,12 +171,11 @@ level (the load is kept ON during the NEED_CHARGING ON phase).
 
 ## Current format and examples
 
-Firmware and client are updated together. Only v6 configuration blobs of exactly
-34 bytes are accepted, both from BLE and from NVS. Other versions and lengths
-are rejected with CONFIG_STATUS_FORMAT over BLE without changing settings.
-Unsupported stored settings are ignored and factory defaults are used; no
-migration or diameter conversion is performed. The next successful save writes
-only the current format. Offset 32 always stores wheel circumference in mm.
+An invalid write length returns CONFIG_STATUS_FORMAT without changing settings.
+NVS stores exactly 32 bytes in `runtime_cfg/values`. At startup, missing,
+invalid or incorrectly sized records cause the firmware to use factory
+defaults in RAM. Startup leaves NVS unchanged. The next successful save
+replaces the record. After updating, re-enter custom settings in the app.
 
 The detector assumes one pulse per wheel revolution and uses
 `max_interval_us = round(circumference_mm * 36000 / speed_deci_kmh)`.
@@ -183,31 +183,29 @@ Defaults 2220 mm and 100 deci-km/h give 799200 us. Circumference range is
 900-10000 mm; its lower bound keeps the pulse interval above the existing
 20-ms debounce at the maximum supported speed of 120 km/h.
 
-Example v6 configuration write using request ID `0x1234` and all defaults:
+Example configuration write using request ID `0x1234` and all defaults:
 
 ```text
-06 34 12 64 00 C8 19 D0 20 2C 01 00 00 14 00 88 13
-58 1B 0A 00 F4 01 E8 03 DC 05 01 E8 03 64 00 AC 08
+34 12 64 00 C8 19 D0 20 2C 01 00 00 14 00 88 13
+58 1B 0A 00 F4 01 E8 03 DC 05 01 C8 00 64 00 AC 08 00
 ```
 
-The payload is exactly 34 bytes. For example, offsets 28–33 encode the
-charging interval `0x03E8 = 1000 ms`, minimum speed `0x0064 = 100` deci-km/h,
+The payload is exactly 34 bytes. For example, offsets 27–32 encode the
+charging interval `0x00C8 = 200 ms`, minimum speed `0x0064 = 100` deci-km/h,
 and wheel circumference `0x08AC = 2220 mm`.
 
 Example successful result for request ID `0x1234`:
 
 ```text
-06 34 12 00 00
+34 12 00 00
 ```
 
 ### Client implementation checklist
 
-1. Read and write the full 34-byte v6 blob; encode/decode all multibyte values
-   little-endian and set byte 0 to `6`.
+1. Read and write the full 34-byte packet using little-endian integers.
 2. Subscribe to the configuration-result characteristic and correlate results
    by the echoed request ID; handle all documented status and field codes.
-3. Reject unsupported versions and lengths. Do not select an older encoding
-   based on the connected device.
+3. Reject incorrect lengths for both configuration and acknowledgement.
 4. Add UI controls for `charging_blink_interval_ms`,
    `wheel_min_speed_deci_kmh`, and `wheel_circumference_mm`, with the documented
    ranges and unit conversions.

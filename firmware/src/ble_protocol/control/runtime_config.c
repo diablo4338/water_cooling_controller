@@ -24,7 +24,7 @@ static const runtime_config_t default_config = {
     .idle_timeout_s = 300,
     .button_delta_deci_c = 20,
     .deep_sleep_ms = 5000,
-    .buzzer_threshold_mv = 7000,
+    .low_voltage_threshold_mv = 7000,
     .buzzer_low_delay_s = 10,
     .buzzer_button_ms = 500,
     .buzzer_low_ms = 1000,
@@ -56,54 +56,47 @@ static void write_u32(uint8_t *data, uint32_t value) {
     data[3] = (uint8_t)(value >> 24);
 }
 
-static void encode_config(const runtime_config_t *config, uint16_t request_id,
-                          uint8_t out[RUNTIME_CONFIG_WIRE_SIZE]) {
-    out[0] = RUNTIME_CONFIG_VERSION;
-    write_u16(out + 1, request_id);
-    write_u16(out + 3, config->idle_current_ma);
-    write_u16(out + 5, config->voltage_min_mv);
-    write_u16(out + 7, config->voltage_max_mv);
-    write_u32(out + 9, config->idle_timeout_s);
-    write_u16(out + 13, config->button_delta_deci_c);
-    write_u16(out + 15, config->deep_sleep_ms);
-    write_u16(out + 17, config->buzzer_threshold_mv);
-    write_u16(out + 19, config->buzzer_low_delay_s);
-    write_u16(out + 21, config->buzzer_button_ms);
-    write_u16(out + 23, config->buzzer_low_ms);
-    write_u16(out + 25, config->buzzer_combined_ms);
-    out[27] = config->buzzer_enabled;
-    write_u16(out + 28, config->charging_blink_interval_ms);
-    write_u16(out + 30, config->wheel_min_speed_deci_kmh);
-    write_u16(out + 32, config->wheel_circumference_mm);
-    out[34] = config->sleep_type;
+/* NVS stores just the values. BLE prefixes them with a little-endian request ID. */
+static void encode_values(const runtime_config_t *config,
+                          uint8_t out[RUNTIME_CONFIG_VALUES_SIZE]) {
+    write_u16(out + 0, config->idle_current_ma);
+    write_u16(out + 2, config->voltage_min_mv);
+    write_u16(out + 4, config->voltage_max_mv);
+    write_u32(out + 6, config->idle_timeout_s);
+    write_u16(out + 10, config->button_delta_deci_c);
+    write_u16(out + 12, config->deep_sleep_ms);
+    write_u16(out + 14, config->low_voltage_threshold_mv);
+    write_u16(out + 16, config->buzzer_low_delay_s);
+    write_u16(out + 18, config->buzzer_button_ms);
+    write_u16(out + 20, config->buzzer_low_ms);
+    write_u16(out + 22, config->buzzer_combined_ms);
+    out[24] = config->buzzer_enabled;
+    write_u16(out + 25, config->charging_blink_interval_ms);
+    write_u16(out + 27, config->wheel_min_speed_deci_kmh);
+    write_u16(out + 29, config->wheel_circumference_mm);
+    out[31] = config->sleep_type;
 }
 
-static bool decode_config(const uint8_t *data, size_t length,
-                          runtime_config_t *config, uint16_t *request_id) {
-    if (!data || !config || length != RUNTIME_CONFIG_WIRE_SIZE ||
-        data[0] != RUNTIME_CONFIG_VERSION) {
-        return false;
-    }
-    if (request_id) *request_id = read_u16(data + 1);
+static void decode_values(const uint8_t data[RUNTIME_CONFIG_VALUES_SIZE],
+                          runtime_config_t *config) {
     *config = (runtime_config_t) {
-        .sleep_type = data[34],
-        .idle_current_ma = read_u16(data + 3),
-        .voltage_min_mv = read_u16(data + 5),
-        .voltage_max_mv = read_u16(data + 7),
-        .idle_timeout_s = read_u32(data + 9),
-        .button_delta_deci_c = read_u16(data + 13),
-        .deep_sleep_ms = read_u16(data + 15),
-        .buzzer_threshold_mv = read_u16(data + 17),
-        .buzzer_low_delay_s = read_u16(data + 19),
-        .buzzer_button_ms = read_u16(data + 21),
-        .buzzer_low_ms = read_u16(data + 23),
-        .buzzer_combined_ms = read_u16(data + 25),
-        .buzzer_enabled = data[27],
-        .charging_blink_interval_ms = read_u16(data + 28),
-        .wheel_min_speed_deci_kmh = read_u16(data + 30),
-        .wheel_circumference_mm = read_u16(data + 32),
+        .sleep_type = data[31],
+        .idle_current_ma = read_u16(data + 0),
+        .voltage_min_mv = read_u16(data + 2),
+        .voltage_max_mv = read_u16(data + 4),
+        .idle_timeout_s = read_u32(data + 6),
+        .button_delta_deci_c = read_u16(data + 10),
+        .deep_sleep_ms = read_u16(data + 12),
+        .low_voltage_threshold_mv = read_u16(data + 14),
+        .buzzer_low_delay_s = read_u16(data + 16),
+        .buzzer_button_ms = read_u16(data + 18),
+        .buzzer_low_ms = read_u16(data + 20),
+        .buzzer_combined_ms = read_u16(data + 22),
+        .buzzer_enabled = data[24],
+        .charging_blink_interval_ms = read_u16(data + 25),
+        .wheel_min_speed_deci_kmh = read_u16(data + 27),
+        .wheel_circumference_mm = read_u16(data + 29),
     };
-    return true;
 }
 
 static runtime_config_status_t validate_config(const runtime_config_t *config,
@@ -146,20 +139,18 @@ void runtime_config_init(void) {
         ESP_LOGI(CONFIG_TAG, "No stored config; using defaults");
         return;
     }
-    uint8_t wire[RUNTIME_CONFIG_WIRE_SIZE];
-    size_t length = sizeof(wire);
-    esp_err_t err = nvs_get_blob(handle, CONFIG_NVS_KEY, wire, &length);
+    uint8_t stored[RUNTIME_CONFIG_VALUES_SIZE];
+    size_t length = sizeof(stored);
+    esp_err_t err = nvs_get_blob(handle, CONFIG_NVS_KEY, stored, &length);
     nvs_close(handle);
+    if (err != ESP_OK || length != sizeof(stored)) {
+        ESP_LOGW(CONFIG_TAG, "Cannot read settings or unexpected size; using defaults");
+        return;
+    }
     runtime_config_t loaded;
     runtime_config_field_t field;
-    /* Migrate the previous NVS format while preserving its settings. */
-    if (err == ESP_OK && length == 34 && wire[0] == 6) {
-        wire[0] = RUNTIME_CONFIG_VERSION;
-        wire[34] = SLEEP_TYPE_DEEP;
-        length = sizeof(wire);
-    }
-    bool decoded = err == ESP_OK && decode_config(wire, length, &loaded, NULL);
-    if (!decoded || validate_config(&loaded, &field) != CONFIG_STATUS_OK) {
+    decode_values(stored, &loaded);
+    if (validate_config(&loaded, &field) != CONFIG_STATUS_OK) {
         ESP_LOGW(CONFIG_TAG, "Stored config missing or invalid; using defaults");
         return;
     }
@@ -177,20 +168,20 @@ void runtime_config_get(runtime_config_t *out) {
 void runtime_config_encode(uint8_t out[RUNTIME_CONFIG_WIRE_SIZE], uint16_t request_id) {
     runtime_config_t config;
     runtime_config_get(&config);
-    encode_config(&config, request_id, out);
+    write_u16(out, request_id);
+    encode_values(&config, out + 2);
 }
 
 void runtime_config_result_encode(const runtime_config_result_t *result,
                                   uint8_t out[RUNTIME_CONFIG_RESULT_SIZE]) {
-    out[0] = RUNTIME_CONFIG_VERSION;
-    write_u16(out + 1, result->request_id);
-    out[3] = (uint8_t)result->status;
-    out[4] = (uint8_t)result->field;
+    write_u16(out, result->request_id);
+    out[2] = (uint8_t)result->status;
+    out[3] = (uint8_t)result->field;
 }
 
 static esp_err_t persist_config(const runtime_config_t *config) {
-    uint8_t stored[RUNTIME_CONFIG_WIRE_SIZE];
-    encode_config(config, 0, stored);
+    uint8_t stored[RUNTIME_CONFIG_VALUES_SIZE];
+    encode_values(config, stored);
     nvs_handle_t handle = 0;
     esp_err_t err = nvs_open(CONFIG_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err == ESP_OK) err = nvs_set_blob(handle, CONFIG_NVS_KEY, stored, sizeof(stored));
@@ -220,13 +211,13 @@ void runtime_config_apply_wire(const uint8_t *data, size_t length,
                                runtime_config_result_t *result) {
     if (!result) return;
     *result = (runtime_config_result_t) {
-        .request_id = data && length >= 3 ? read_u16(data + 1) : 0,
+        .request_id = data && length >= 2 ? read_u16(data) : 0,
         .status = CONFIG_STATUS_FORMAT,
         .field = CONFIG_FIELD_NONE,
     };
     runtime_config_t candidate;
-    bool decoded = decode_config(data, length, &candidate, &result->request_id);
-    if (!decoded) return;
+    if (!data || length != RUNTIME_CONFIG_WIRE_SIZE) return;
+    decode_values(data + 2, &candidate);
     result->status = validate_config(&candidate, &result->field);
     if (result->status != CONFIG_STATUS_OK) return;
 

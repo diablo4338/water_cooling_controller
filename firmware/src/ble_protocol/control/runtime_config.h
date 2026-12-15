@@ -5,9 +5,9 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-#define RUNTIME_CONFIG_VERSION 7U
-#define RUNTIME_CONFIG_WIRE_SIZE 35U
-#define RUNTIME_CONFIG_RESULT_SIZE 5U
+#define RUNTIME_CONFIG_VALUES_SIZE 32U
+#define RUNTIME_CONFIG_WIRE_SIZE (2U + RUNTIME_CONFIG_VALUES_SIZE)
+#define RUNTIME_CONFIG_RESULT_SIZE 4U
 
 typedef enum {
     SLEEP_TYPE_DEEP = 0,
@@ -21,7 +21,7 @@ typedef struct {
     uint32_t idle_timeout_s;
     uint16_t button_delta_deci_c;
     uint16_t deep_sleep_ms;
-    uint16_t buzzer_threshold_mv;
+    uint16_t low_voltage_threshold_mv;
     uint16_t buzzer_low_delay_s;
     uint16_t buzzer_button_ms;
     uint16_t buzzer_low_ms;
@@ -50,7 +50,7 @@ typedef enum {
     CONFIG_FIELD_IDLE_TIMEOUT = 4,
     CONFIG_FIELD_BUTTON_DELTA = 5,
     CONFIG_FIELD_DEEP_SLEEP = 7,
-    CONFIG_FIELD_BUZZER_THRESHOLD = 8,
+    CONFIG_FIELD_LOW_VOLTAGE_THRESHOLD = 8,
     CONFIG_FIELD_BUZZER_LOW_DELAY = 9,
     CONFIG_FIELD_BUZZER_BUTTON = 10,
     CONFIG_FIELD_BUZZER_LOW = 11,
