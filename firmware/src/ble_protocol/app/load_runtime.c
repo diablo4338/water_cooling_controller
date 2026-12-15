@@ -190,6 +190,9 @@ static void refresh_configs(void) {
     runtime_config_get(&config);
 
     s_load_config.low_current_ma = (float)config.idle_current_ma;
+    /* TODO (next client release): buzzer_threshold_mv also controls entry to
+     * and exit from NEED_CHARGING even when sound is disabled. Coordinate
+     * firmware and client changes to clarify or split this shared threshold. */
     s_load_config.low_voltage_v = (float)config.buzzer_threshold_mv / 1000.0f;
     s_load_config.low_current_timeout_us =
         (int64_t)config.idle_timeout_s * 1000000LL;
