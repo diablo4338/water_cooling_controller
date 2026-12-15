@@ -360,6 +360,11 @@ void load_fsm_step(load_fsm_t *fsm, const runtime_event_t *event,
             /* Per-operation deadlines, not delivery diagnostics, resolve work. */
             return;
 
+        case RTEVT_UNRECOGNIZED_REBOOT:
+            /* GPIO configuration and hold state are unknown after reset. */
+            if (fsm->state == LOAD_FSM_IDLE) restore_on(fsm, now_us, commands);
+            return;
+
         case RTEVT_WHEEL_STOP_CONFIRMED:
             fsm->wheel_stopped = true;
             return;

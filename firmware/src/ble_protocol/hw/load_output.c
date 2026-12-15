@@ -6,6 +6,9 @@
 #define LOAD_ENABLE_GPIO GPIO_NUM_3
 #define LOAD_DC_GPIO GPIO_NUM_10
 
+/* Access serialized by the executor and the sleep gate. */
+static bool s_configured;
+
 static esp_err_t write_levels(bool enabled) {
     esp_err_t err;
     /* Disable the supply before switching off the inverted DC control. */
@@ -19,7 +22,7 @@ static esp_err_t write_levels(bool enabled) {
     return ESP_OK;
 }
 
-esp_err_t load_output_verify(bool expected_enabled, bool *matches) {
+static esp_err_t read_levels(bool expected_enabled, bool *matches) {
     if (!matches) return ESP_ERR_INVALID_ARG;
 
     int enable_level = gpio_get_level(LOAD_ENABLE_GPIO);
@@ -34,19 +37,27 @@ esp_err_t load_output_verify(bool expected_enabled, bool *matches) {
     return ESP_OK;
 }
 
+esp_err_t load_output_verify(bool expected_enabled, bool *matches) {
+    if (!s_configured) return ESP_ERR_INVALID_STATE;
+    return read_levels(expected_enabled, matches);
+}
+
 static esp_err_t confirm_levels(bool enabled) {
     bool matches = false;
-    esp_err_t err = load_output_verify(enabled, &matches);
+    esp_err_t err = read_levels(enabled, &matches);
     if (err != ESP_OK) return err;
     return matches ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t load_output_set(bool enabled) {
+    /* Without a retained output the first command also configures the pins. */
+    if (!s_configured) return load_output_restore(enabled);
     esp_err_t err = write_levels(enabled);
     return err == ESP_OK ? confirm_levels(enabled) : err;
 }
 
 esp_err_t load_output_restore(bool enabled) {
+    s_configured = false;
     /* Preload output latches before enabling output drivers or releasing hold. */
     esp_err_t err = write_levels(enabled);
     if (err != ESP_OK) return err;
@@ -67,7 +78,9 @@ esp_err_t load_output_restore(bool enabled) {
     esp_err_t enable_err = gpio_hold_dis(LOAD_ENABLE_GPIO);
     esp_err_t check = confirm_levels(enabled);
     if (err != ESP_OK) return err;
-    return enable_err == ESP_OK ? check : enable_err;
+    if (enable_err != ESP_OK) return enable_err;
+    s_configured = check == ESP_OK;
+    return check;
 }
 
 esp_err_t load_output_hold(void) {

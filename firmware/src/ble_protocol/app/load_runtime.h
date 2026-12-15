@@ -6,13 +6,16 @@
 
 #include "esp_system.h"
 #include "power_manager.h"
+#include "runtime_events.h"
 
-/* Consume the first successful dispatch pass even when startup is ineligible. */
-static inline bool runtime_take_poweron(bool *first_pass, esp_reset_reason_t reset,
-                                        bool output_ready, load_fsm_state_t state) {
-    if (!*first_pass) return false;
+/* Consume the first successful dispatch pass, including a normal resume. */
+static inline runtime_event_kind_t runtime_take_boot_event(
+    bool *first_pass, esp_reset_reason_t reset, bool valid_rtc) {
+    if (!*first_pass) return RTEVT_NONE;
     *first_pass = false;
-    return reset == ESP_RST_POWERON && output_ready && state == LOAD_FSM_IDLE;
+    if (reset == ESP_RST_POWERON) return RTEVT_POWER_ON;
+    if (reset == ESP_RST_DEEPSLEEP && valid_rtc) return RTEVT_NONE;
+    return RTEVT_UNRECOGNIZED_REBOOT;
 }
 
 typedef struct {

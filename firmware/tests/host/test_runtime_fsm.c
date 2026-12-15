@@ -1120,29 +1120,49 @@ static void test_need_charging_preserves_buzzer_and_client(void) {
 }
 
 
+static void test_unrecognized_reboot(void) {
+    runtime_core_t core;
+    mock_t mock = {0};
+    init_core(&core, false, true);
+    step(&core, &mock, make_event(RTEVT_UNRECOGNIZED_REBOOT, 1), 1);
+    CHECK_INT(mock.count, 1);
+    CHECK_INT(mock.items[0].kind, RCMD_LOAD_OUTPUT_RESTORE_ON);
+    CHECK(mock.items[0].bool_value && !core.load.output_on);
+    uint32_t first = mock.items[0].operation_id;
+    step(&core, &mock, load_failed_event(true, first, 2), 2);
+    CHECK_INT(core.load.state, LOAD_FSM_ERROR);
+    step(&core, &mock, make_event(RTEVT_DEADLINE_CHECK, 1000001), 1000001);
+    CHECK_INT(mock.count, 1);
+    step(&core, &mock, make_event(RTEVT_DEADLINE_CHECK, 1000002), 1000002);
+    CHECK_INT(mock.count, 2);
+    CHECK_INT(mock.items[1].kind, RCMD_LOAD_OUTPUT_RESTORE_ON);
+    uint32_t retry = mock.items[1].operation_id;
+    CHECK(retry != first);
+    step(&core, &mock, load_ack_event(true, first, 1000003), 1000003);
+    CHECK_INT(core.load.state, LOAD_FSM_ERROR);
+    step(&core, &mock, load_ack_event(true, retry, 1000004), 1000004);
+    CHECK(core.load.state == LOAD_FSM_WORKING && core.load.output_on);
+    CHECK_INT(mock.count, 2);
+    CHECK(!core.startup.request_id && !core.buzzer.operation_id && !high);
+    CHECK_INT(core.ble.state, BLE_FSM_OFF);
+}
+
 static void test_poweron_and_startup(void) {
     for (esp_reset_reason_t reason = ESP_RST_UNKNOWN; reason <= ESP_RST_CPU_LOCKUP; ++reason) {
-        bool first = true;
-        CHECK(runtime_take_poweron(&first, reason, true, LOAD_FSM_IDLE) ==
-              (reason == ESP_RST_POWERON));
-        CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, LOAD_FSM_IDLE));
-    }
-    bool first = true;
-    CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, false, LOAD_FSM_IDLE));
-    CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, LOAD_FSM_IDLE));
-    for (load_fsm_state_t state = LOAD_FSM_STARTING; state <= LOAD_FSM_NEED_CHARGING; ++state) {
-        first = true;
-        CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, state));
-        CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, LOAD_FSM_IDLE));
+        for (int valid = 0; valid <= 1; ++valid) {
+            bool first = true;
+            runtime_event_kind_t expected = reason == ESP_RST_POWERON ? RTEVT_POWER_ON :
+                reason == ESP_RST_DEEPSLEEP && valid ? RTEVT_NONE : RTEVT_UNRECOGNIZED_REBOOT;
+            CHECK_INT(runtime_take_boot_event(&first, reason, valid), expected);
+            CHECK_INT(runtime_take_boot_event(&first, reason, valid), RTEVT_NONE);
+        }
     }
 
     for (int source = 0; source < 3; ++source) {
         runtime_core_t c;
         mock_t m = {0};
         init_core(&c, false, true);
-        first = true;
         if (source == 0) {
-            CHECK(runtime_take_poweron(&first, ESP_RST_POWERON, true, c.load.state));
             step(&c, &m, make_event(RTEVT_POWER_ON, 1), 1);
         } else if (source == 1) {
             step(&c, &m, thermal_press_event(NAN, 1), 1);
@@ -1435,7 +1455,7 @@ static void test_sleep_resume_and_real_button(void) {
     CHECK(load_state_update_button(&history, &policy, 28));
     load_state_t restored = history;
     bool first = true;
-    CHECK(!runtime_take_poweron(&first, ESP_RST_DEEPSLEEP, true, LOAD_FSM_IDLE));
+    CHECK_INT(runtime_take_boot_event(&first, ESP_RST_DEEPSLEEP, true), RTEVT_NONE);
     CHECK(!load_state_update_button(&restored, &policy, 28));
     CHECK(!load_state_update_button(&restored, &policy, 25));
     CHECK(load_state_update_button(&restored, &policy, 29));
@@ -1447,7 +1467,7 @@ static void test_sleep_resume_and_real_button(void) {
     CHECK_INT(m.load_on_count, 1);
     CHECK_INT(m.ble_start_count, 1);
     /* Light sleep resumes the same task even if its reset reason is POWERON. */
-    CHECK(!runtime_take_poweron(&first, ESP_RST_POWERON, true, LOAD_FSM_IDLE));
+    CHECK_INT(runtime_take_boot_event(&first, ESP_RST_POWERON, false), RTEVT_NONE);
 }
 
 static void test_busy_on_ack_and_repeated_presses(void) {
@@ -1504,6 +1524,7 @@ static const test_case_t k_tests[] = {
     {"thirty_minute_ride_without_consumption_keeps_output_on", test_thirty_minute_ride_without_consumption_keeps_output_on},
     {"sleep_does_not_restore_unconfirmed_stop", test_sleep_does_not_restore_unconfirmed_stop},
     {"need_charging_preserves_buzzer_and_client", test_need_charging_preserves_buzzer_and_client},
+    {"unrecognized_reboot", test_unrecognized_reboot},
     {"poweron_and_startup", test_poweron_and_startup},
     {"sample_errors_and_disable", test_sample_errors_and_disable},
     {"busy_entire_pattern_and_sleep", test_busy_entire_pattern_and_sleep},

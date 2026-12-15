@@ -35,6 +35,7 @@ static bool fail_stop;
 static int fail_next_gpio_set;
 static int fail_next_gpio_get;
 static int gpio_levels[32];
+static bool require_on_writes;
 static int fail_write, fail_release, wrong_read, fail_hold;
 static unsigned releases, held_pins, configs;
 static bool fail_config, restoring;
@@ -153,6 +154,10 @@ int64_t esp_timer_get_time(void) {
 }
 
 esp_err_t gpio_set_level(gpio_num_t gpio_num, int level) {
+    if (require_on_writes) {
+        CHECK((gpio_num == GPIO_NUM_3 && level == 1) ||
+              (gpio_num == GPIO_NUM_10 && level == 0));
+    }
     if (fail_write && fail_write == gpio_num) return ESP_FAIL;
     if (fail_next_gpio_set) {
         --fail_next_gpio_set;
@@ -308,6 +313,29 @@ static void expire_phase(void) {
     s_beep_timer->callback(s_beep_timer->arg);
 }
 
+static void test_first_on_command(void) {
+    runtime_command_t on = runtime_command_make(RCMD_LOAD_OUTPUT_ON, 38);
+    on.bool_value = true;
+    require_on_writes = true;
+    fail_config = true;
+    submit_and_execute(on);
+    CHECK(count_events(RTEVT_LOAD_GPIO_FAILED, 38) == 1 && !releases);
+    bool matches = false;
+    CHECK(load_output_verify(true, &matches) == ESP_ERR_INVALID_STATE);
+    fail_config = false;
+    restoring = true;
+    on.operation_id++;
+    submit_and_execute(on);
+    CHECK(count_events(RTEVT_LOAD_GPIO_APPLIED, 39) == 1 && configs == 2);
+    CHECK(load_output_verify(true, &matches) == ESP_OK && matches);
+    restoring = false;
+    on.operation_id++;
+    submit_and_execute(on);
+    CHECK(count_events(RTEVT_LOAD_GPIO_APPLIED, 40) == 1 && configs == 2);
+    require_on_writes = false;
+    reset_events();
+}
+
 static void test_output_recovery(void) {
     restoring = true;
     fail_hold = 10;
@@ -335,6 +363,7 @@ static void test_output_recovery(void) {
         wrong_read = 0;
     }
     unsigned before = configs;
+    require_on_writes = true;
     runtime_command_t restore = runtime_command_make(RCMD_LOAD_OUTPUT_RESTORE_ON, 41);
     restore.bool_value = true;
     fail_next_gpio_get = 1;
@@ -347,12 +376,14 @@ static void test_output_recovery(void) {
     submit_and_execute(restore);
     CHECK(count_events(RTEVT_LOAD_GPIO_APPLIED, 42) == 1);
     CHECK(configs == before + 2 && !action_executor_restoring());
+    require_on_writes = false;
     restoring = false;
     reset_events();
 }
 
 int main(void) {
     CHECK(action_executor_init());
+    test_first_on_command();
     test_output_recovery();
     buzzer_fsm_t owner = {0};
     buzzer_fsm_config_t config = {

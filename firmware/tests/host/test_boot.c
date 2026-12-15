@@ -24,11 +24,17 @@
 void app_main(void);
 enum failure {
     NONE, ISR_ALREADY_INSTALLED, PAIRED, FULL_BUS, OUTPUT_RECOVER, OUTPUT_FAIL, INVALID_RTC,
-    RESUME_WORKING, RESUME_CHARGING, SOFTWARE_RESET, NVS, LED_CONFIG, LED_LEVEL, BUTTON_CONFIG,
+    BAD_HISTORY, RESUME_IDLE, RESUME_WORKING, RESUME_CHARGING, RESUME_CHARGING_ON,
+    RESUME_IDLE_FAIL, OTHER_RESET, PANIC_RECOVER, PANIC_FAIL,
+    NVS, LED_CONFIG, LED_LEVEL, BUTTON_CONFIG,
     ISR_SERVICE, ISR_HANDLER, EVENT_BUS, EXECUTOR, I2C, TERM_TIMER, PAIR_TIMER
 };
 static enum failure failure;
 static bool runtime_created;
+static esp_reset_reason_t reset_reason;
+static unsigned attempts, reboot_events, restores, startup_samples;
+static uint32_t pending_load;
+static bool retry_tick;
 esp_timer_handle_t g_term_timer, g_pair_timer;
 
 static unsigned locks, passes, receives, starts, on, activations, power_events, presses;
@@ -37,18 +43,22 @@ static int led;
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "line %d: %s\n", __LINE__, #expr); _exit(3); } } while (0)
 
 esp_reset_reason_t esp_reset_reason(void) {
-    if (failure >= INVALID_RTC && failure <= RESUME_CHARGING) return ESP_RST_DEEPSLEEP;
-    return failure == SOFTWARE_RESET ? ESP_RST_SW : ESP_RST_POWERON;
+    if (failure >= INVALID_RTC && failure <= RESUME_IDLE_FAIL) return ESP_RST_DEEPSLEEP;
+    if (failure == OTHER_RESET) return reset_reason;
+    if (failure == PANIC_RECOVER || failure == PANIC_FAIL) return ESP_RST_PANIC;
+    return ESP_RST_POWERON;
 }
 esp_err_t nvs_flash_init(void) { return failure == NVS ? ESP_FAIL : ESP_OK; }
 esp_err_t shared_i2c_bus_init(void) { return failure == I2C ? ESP_FAIL : ESP_OK; }
 esp_err_t load_output_restore(bool enabled) {
-    static unsigned attempts;
-    REQUIRE(enabled == (failure == RESUME_WORKING || attempts != 0));
+    REQUIRE(failure >= RESUME_IDLE && failure <= RESUME_IDLE_FAIL);
+    REQUIRE(enabled == (failure == RESUME_WORKING || failure == RESUME_CHARGING_ON ||
+                        attempts != 0));
     ++attempts;
-    return failure == OUTPUT_FAIL || (failure == OUTPUT_RECOVER && attempts == 1) ? ESP_FAIL : ESP_OK;
+    if (failure == RESUME_IDLE_FAIL && attempts == 1) return ESP_FAIL;
+    return ESP_OK;
 }
-esp_err_t load_output_set(bool enabled) { return ESP_OK; }
+esp_err_t load_output_set(bool enabled) { _exit(7); }
 
 esp_err_t gpio_config(const gpio_config_t *config) {
     if (failure == LED_CONFIG && config->pin_bit_mask == (1ULL << GPIO_NUM_1))
@@ -98,7 +108,7 @@ void pair_mode_init(void) {}
 void gap_init(void) {}
 void term_cb(void *arg) {}
 void pair_timeout_cb(void *arg) {}
-void vTaskDelay(TickType_t ticks) { REQUIRE(locks == 1 && !locked && !power_events); }
+void vTaskDelay(TickType_t ticks) { REQUIRE(locks == 1 && !locked && !power_events && !reboot_events); }
 bool event_bus_lock_dispatch(uint32_t timeout_ms) {
     REQUIRE(!locked);
     locked = ++locks > 1;
@@ -110,18 +120,46 @@ bool event_bus_publish(const runtime_event_t *event) { _exit(4); }
 bool event_bus_receive(runtime_event_t *event, uint32_t timeout_ms) {
     REQUIRE(locked);
     if (!receives) {
-        REQUIRE(power_events == (failure <= FULL_BUS));
+        bool resume = failure >= RESUME_IDLE && failure <= RESUME_IDLE_FAIL;
+        REQUIRE(power_events == (esp_reset_reason() == ESP_RST_POWERON));
+        REQUIRE(reboot_events == (!resume && !power_events));
         REQUIRE(!presses && !led && !s_retained.load.button_was_pressed);
         REQUIRE(!s_retained.load.temperature_count);
-        REQUIRE(on == power_events && starts == power_events);
+        REQUIRE(on == power_events && starts == power_events && restores == reboot_events);
         REQUIRE(activations == (power_events && failure != PAIRED));
-        if (failure == RESUME_WORKING) REQUIRE(s_core.load.state == LOAD_FSM_WORKING);
-        if (failure == RESUME_CHARGING) REQUIRE(s_core.load.state == LOAD_FSM_NEED_CHARGING);
-        if (failure == OUTPUT_RECOVER) REQUIRE(s_core.load.state == LOAD_FSM_WORKING);
-        if (failure == OUTPUT_FAIL) REQUIRE(s_core.load.state == LOAD_FSM_ERROR && s_core.load.action_deadline_us);
-        if (failure == INVALID_RTC) REQUIRE(s_core.load.state == LOAD_FSM_IDLE);
+        REQUIRE(attempts == (failure == RESUME_IDLE_FAIL ? 2 : resume ? 1 : 0));
+        if (power_events) {
+            REQUIRE(s_core.load.state == LOAD_FSM_STARTING);
+        } else if (reboot_events) {
+            REQUIRE(!s_core.load.output_on && pending_load);
+        } else if (failure == RESUME_IDLE) {
+            REQUIRE(s_core.load.state == LOAD_FSM_IDLE && !s_core.load.output_on);
+        } else if (failure == RESUME_CHARGING || failure == RESUME_CHARGING_ON) {
+            REQUIRE(s_core.load.state == LOAD_FSM_NEED_CHARGING);
+            REQUIRE(s_core.load.output_on == (failure == RESUME_CHARGING_ON));
+            REQUIRE(s_core.load.charging_deadline_us == INT64_MAX);
+        } else {
+            REQUIRE(s_core.load.state == LOAD_FSM_WORKING && s_core.load.output_on);
+        }
     }
     ++receives;
+    if (retry_tick) {
+        retry_tick = false;
+        *event = runtime_event_make(RTEVT_DEADLINE_CHECK, s_core.load.action_deadline_us);
+        return true;
+    }
+    if (pending_load && failure != FULL_BUS) {
+        bool fail = failure == OUTPUT_FAIL || failure == PANIC_FAIL ||
+                    (failure == OUTPUT_RECOVER && on == 1) ||
+                    (failure == PANIC_RECOVER && restores == 1);
+        *event = runtime_event_make(fail ? RTEVT_LOAD_GPIO_FAILED : RTEVT_LOAD_GPIO_APPLIED,
+                                    wall_time_us());
+        event->operation_id = pending_load;
+        event->bool_value = true;
+        pending_load = 0;
+        retry_tick = fail && failure == PANIC_RECOVER;
+        return true;
+    }
     if (failure != FULL_BUS) return false;
     *event = runtime_event_make(RTEVT_WHEEL_MOTION_CONFIRMED, wall_time_us());
     return true;
@@ -130,8 +168,22 @@ void event_bus_unlock_dispatch(void) {
     REQUIRE(locked);
     locked = false;
     if (++passes == 2) {
-        REQUIRE(locks == 3 && power_events == (failure <= FULL_BUS));
-        REQUIRE(on == power_events && starts == power_events);
+        REQUIRE(locks == 3 && starts == power_events);
+        REQUIRE(power_events == (esp_reset_reason() == ESP_RST_POWERON));
+        REQUIRE(reboot_events == (failure == INVALID_RTC || failure == BAD_HISTORY ||
+                                  failure == OTHER_RESET || failure == PANIC_RECOVER ||
+                                  failure == PANIC_FAIL));
+        REQUIRE(restores == reboot_events + (failure == PANIC_RECOVER || failure == OUTPUT_FAIL));
+        REQUIRE(startup_samples == (power_events && failure != FULL_BUS && failure != OUTPUT_FAIL));
+        if (failure == OUTPUT_FAIL || failure == PANIC_FAIL) {
+            REQUIRE(s_core.load.state == LOAD_FSM_ERROR && s_core.load.action_deadline_us);
+        } else if (reboot_events || (power_events && failure != FULL_BUS)) {
+            REQUIRE(s_core.load.state == LOAD_FSM_WORKING && s_core.load.output_on);
+        }
+        if (esp_reset_reason() != ESP_RST_POWERON) {
+            REQUIRE(!activations && !pairing && s_core.ble.state == BLE_FSM_OFF);
+            REQUIRE(!s_core.buzzer.operation_id && s_core.buzzer.state == BUZZER_FSM_IDLE);
+        }
         REQUIRE(presses == (failure == NONE));
         if (failure == NONE) REQUIRE(led && s_retained.load.button_was_pressed);
         _exit(0);
@@ -147,6 +199,11 @@ void __real_runtime_core_step(runtime_core_t *, const runtime_event_t *, int64_t
 void __wrap_runtime_core_step(runtime_core_t *core, const runtime_event_t *event,
                               int64_t now, runtime_command_list_t *commands) {
     REQUIRE(locked);
+    if (event->kind == RTEVT_UNRECOGNIZED_REBOOT || event->kind == RTEVT_POWER_ON) {
+        REQUIRE(!receives && !passes && !power_events && !reboot_events && !attempts);
+        REQUIRE(core->load.state == LOAD_FSM_IDLE && !core->load.output_on);
+    }
+    if (event->kind == RTEVT_UNRECOGNIZED_REBOOT) ++reboot_events;
     if (event->kind == RTEVT_POWER_ON) {
         REQUIRE(!receives && !passes && !power_events && !event->voltage_v);
         ++power_events;
@@ -160,6 +217,14 @@ void __wrap_runtime_core_step(runtime_core_t *core, const runtime_event_t *event
 bool action_executor_restoring(void) { return false; }
 size_t action_executor_pending(void) { return 0; }
 bool action_executor_submit(const runtime_command_t *command) {
+    REQUIRE(command->kind != RCMD_LOAD_OUTPUT_OFF);
+    if (command->kind == RCMD_INA_REQUEST && command->context == MEASURE_STARTUP)
+        ++startup_samples;
+    if (command->kind == RCMD_LOAD_OUTPUT_RESTORE_ON || command->kind == RCMD_LOAD_OUTPUT_ON) {
+        REQUIRE(!pending_load && command->bool_value && command->operation_id);
+        pending_load = command->operation_id;
+    }
+    if (command->kind == RCMD_LOAD_OUTPUT_RESTORE_ON) ++restores;
     if (command->kind == RCMD_LOAD_OUTPUT_ON) ++on;
     if (command->kind == RCMD_BLE_START) ++starts;
     return true;
@@ -186,31 +251,49 @@ BaseType_t xTaskCreate(void (*task)(void *), const char *name, uint32_t stack,
     _exit(6);
 }
 
+static bool run_case(void) {
+    pid_t pid = fork();
+    if (!pid) {
+        /* Supply a plausible stale OFF even on non-deep-sleep resets. */
+        s_retained.magic = failure == INVALID_RTC ? 0 : RETAINED_MAGIC;
+        s_retained.load.mode = failure == RESUME_WORKING ? LOAD_WORKING : LOAD_IDLE;
+        if (failure == BAD_HISTORY) s_retained.load.temperature_count = 6;
+        s_retained.charging = failure == RESUME_CHARGING || failure == RESUME_CHARGING_ON;
+        s_retained.charging_output_on = failure == RESUME_CHARGING_ON;
+        s_retained.charging_phase_us = s_retained.charging_end_us = INT64_MAX;
+        app_main();
+        _exit(1);
+    }
+    int status;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return false;
+    bool passed = failure < NVS
+        ? WIFEXITED(status) && WEXITSTATUS(status) == 0
+        : WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+    if (!passed) {
+        fprintf(stderr, "boot case %d reset %d failed, status=%d\n",
+                failure, esp_reset_reason(), status);
+    }
+    return passed;
+}
+
 int main(void) {
     const struct rlimit no_core = {0, 0};
     if (setrlimit(RLIMIT_CORE, &no_core)) return EXIT_FAILURE;
+    unsigned cases = 0;
     for (failure = NONE; failure <= PAIR_TIMER; ++failure) {
-        pid_t pid = fork();
-        if (!pid) {
-            if (failure == RESUME_WORKING || failure == RESUME_CHARGING) {
-                s_retained.magic = RETAINED_MAGIC;
-                s_retained.load.mode = failure == RESUME_WORKING ? LOAD_WORKING : LOAD_IDLE;
-                s_retained.charging = failure == RESUME_CHARGING;
-                s_retained.charging_phase_us = s_retained.charging_end_us = INT64_MAX;
+        if (failure == OTHER_RESET) {
+            for (reset_reason = ESP_RST_UNKNOWN; reset_reason <= ESP_RST_CPU_LOCKUP;
+                 ++reset_reason) {
+                if (reset_reason == ESP_RST_POWERON || reset_reason == ESP_RST_DEEPSLEEP)
+                    continue;
+                if (!run_case()) return EXIT_FAILURE;
+                ++cases;
             }
-            app_main();
-            _exit(1);
-        }
-        int status;
-        if (pid < 0 || waitpid(pid, &status, 0) != pid) return EXIT_FAILURE;
-        bool passed = failure < NVS
-            ? WIFEXITED(status) && WEXITSTATUS(status) == 0
-            : WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
-        if (!passed) {
-            fprintf(stderr, "boot case %d failed, status=%d\n", failure, status);
-            return EXIT_FAILURE;
+        } else {
+            if (!run_case()) return EXIT_FAILURE;
+            ++cases;
         }
     }
-    printf("Boot: %d NDEBUG cases passed\n", PAIR_TIMER + 1);
+    printf("Boot: %u NDEBUG cases passed\n", cases);
     return EXIT_SUCCESS;
 }

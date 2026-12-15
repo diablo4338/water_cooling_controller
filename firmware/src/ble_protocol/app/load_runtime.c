@@ -101,7 +101,7 @@ static reed_detector_t s_reed_detector;
 static bool s_reed_publication_fault;
 static bool s_reed_publication_pending;
 
-static bool s_output_ready;
+static bool s_valid_rtc;
 static bool s_boot_measurement_pending;
 static bool s_event_bus_fault_reported;
 static int64_t s_boot_started_us;
@@ -217,8 +217,8 @@ static void refresh_configs(void) {
     s_core.ble_config = s_ble_config;
 }
 
-static void retained_init(void) {
-    bool valid = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+static bool retained_init(esp_reset_reason_t reset) {
+    bool valid = reset == ESP_RST_DEEPSLEEP &&
                  s_retained.magic == RETAINED_MAGIC &&
                  (s_retained.load.mode == LOAD_IDLE ||
                   s_retained.load.mode == LOAD_WORKING) &&
@@ -238,6 +238,7 @@ static void retained_init(void) {
         s_retained.magic = RETAINED_MAGIC;
         s_retained.load.mode = LOAD_IDLE;
     }
+    return valid;
 }
 
 static void snapshot_update_load(void) {
@@ -686,14 +687,15 @@ static void report_restore_failure(bool confirmed) {
 }
 
 void load_runtime_init(void) {
-    retained_init();
-
+    s_valid_rtc = retained_init(esp_reset_reason());
     bool restored_working = s_retained.load.mode == LOAD_WORKING;
     bool restored_charging = s_retained.charging;
-    esp_err_t output_err = load_output_restore(
-        restored_charging ? s_retained.charging_output_on : restored_working);
-    s_output_ready = output_err == ESP_OK;
-    bool recovered = !s_output_ready && emergency_on(output_err);
+    esp_err_t output_err = ESP_OK;
+    if (s_valid_rtc) {
+        output_err = load_output_restore(
+            restored_charging ? s_retained.charging_output_on : restored_working);
+    }
+    bool recovered = output_err != ESP_OK && emergency_on(output_err);
 
     const gpio_config_t led = {
         .pin_bit_mask = 1ULL << BUTTON_LED_GPIO,
@@ -786,7 +788,7 @@ void load_runtime_init(void) {
                                    s_retained.charging_phase_us,
                                    s_retained.charging_end_us);
     }
-    if (!s_output_ready) {
+    if (output_err != ESP_OK) {
         report_restore_failure(recovered);
         restored_charging = false;
         restored_working = recovered;
@@ -835,10 +837,10 @@ void load_runtime_task(void *arg) {
             continue;
         }
 
-        if (runtime_take_poweron(&first_pass, reset, s_output_ready,
-                                 s_core.load.state)) {
-            runtime_event_t power_on = runtime_event_make(RTEVT_POWER_ON, wall_time_us());
-            process_event_locked(&power_on);
+        runtime_event_kind_t boot = runtime_take_boot_event(&first_pass, reset, s_valid_rtc);
+        if (boot != RTEVT_NONE) {
+            runtime_event_t event = runtime_event_make(boot, wall_time_us());
+            process_event_locked(&event);
         }
         if (event_bus_delivery_faulted() && !s_event_bus_fault_reported) {
             s_event_bus_fault_reported = true;

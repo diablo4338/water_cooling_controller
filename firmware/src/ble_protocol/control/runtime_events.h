@@ -41,6 +41,7 @@ typedef enum {
     RTEVT_BLE_HOST_RESET,
     RTEVT_POWER_ON,
     RTEVT_LOAD_RESTORE_FAILED, /* bool_value confirms emergency ON */
+    RTEVT_UNRECOGNIZED_REBOOT,
 } runtime_event_kind_t;
 
 #define RUNTIME_ERROR_ACTION_REJECTED (-1)
