@@ -25,7 +25,7 @@ static void record(char event) {
 }
 
 esp_err_t gpio_set_level(gpio_num_t pin, int level) {
-    if (pin != GPIO_NUM_0 || level != 0) _exit(3);
+    if (pin != GPIO_NUM_7 || level != 0) _exit(3);
     record('L');
     if (fail_at == (configured ? FINAL_LOW : PRELOAD)) return ESP_FAIL;
     latch = level;
@@ -33,7 +33,7 @@ esp_err_t gpio_set_level(gpio_num_t pin, int level) {
 }
 
 esp_err_t gpio_config(const gpio_config_t *config) {
-    if (latch != 0 || config->pin_bit_mask != (1ULL << GPIO_NUM_0) ||
+    if (latch != 0 || config->pin_bit_mask != (1ULL << GPIO_NUM_7) ||
         config->mode != GPIO_MODE_OUTPUT) _exit(4);
     record('G');
     if (fail_at == CONFIG) return ESP_FAIL;

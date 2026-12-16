@@ -16,6 +16,11 @@
 
 /* Seed private RTC data and inspect button history without production hooks. */
 #include "load_runtime.c"
+#include "ntc_conversion.h"
+
+_Static_assert(SHARED_I2C_SDA_GPIO == 5 && SHARED_I2C_SCL_GPIO == 6, "INA226 bus");
+_Static_assert(BOARD_REED_SWITCH_GPIO == 18, "J5 input");
+_Static_assert(BOARD_TEMP_EXCITE_GPIO == 2, "Q6 gate");
 
 #ifndef NDEBUG
 #error "Run boot failure tests with assertions disabled"
@@ -61,16 +66,16 @@ esp_err_t load_output_restore(bool enabled) {
 esp_err_t load_output_set(bool enabled) { _exit(7); }
 
 esp_err_t gpio_config(const gpio_config_t *config) {
-    if (failure == LED_CONFIG && config->pin_bit_mask == (1ULL << GPIO_NUM_1))
+    if (failure == LED_CONFIG && config->pin_bit_mask == (1ULL << GPIO_NUM_8))
         return ESP_FAIL;
-    if (failure == BUTTON_CONFIG && config->pin_bit_mask == (1ULL << GPIO_NUM_19))
+    if (failure == BUTTON_CONFIG && config->pin_bit_mask == (1ULL << GPIO_NUM_3))
         return ESP_FAIL;
     return ESP_OK;
 }
 
 esp_err_t gpio_set_level(gpio_num_t pin, int level) {
-    if (pin == BUTTON_LED_GPIO) led = level;
-    return failure == LED_LEVEL && pin == GPIO_NUM_1 ? ESP_FAIL : ESP_OK;
+    if (pin == BUTTON_LED_GPIO) led = !level;
+    return failure == LED_LEVEL && pin == GPIO_NUM_8 ? ESP_FAIL : ESP_OK;
 }
 int gpio_get_level(gpio_num_t pin) { return 1; }
 esp_err_t gpio_install_isr_service(int flags) {
@@ -78,7 +83,7 @@ esp_err_t gpio_install_isr_service(int flags) {
     return failure == ISR_SERVICE ? ESP_FAIL : ESP_OK;
 }
 esp_err_t gpio_isr_handler_add(gpio_num_t pin, void (*handler)(void *), void *arg) {
-    return failure == ISR_HANDLER && pin == GPIO_NUM_19 ? ESP_FAIL : ESP_OK;
+    return failure == ISR_HANDLER && pin == GPIO_NUM_3 ? ESP_FAIL : ESP_OK;
 }
 
 bool event_bus_init(void) { return failure != EVENT_BUS; }
@@ -239,9 +244,7 @@ void trust_reset(void) { _exit(5); }
 esp_err_t runtime_config_reset_defaults(void) { return ESP_OK; }
 bool gap_take_pending_disconnect(runtime_event_t *out) { return false; }
 void gap_publish_metrics(void) {}
-bool ads1115_init(void) { return failure == NONE && passes == 1; }
-bool ads1115_read_raw(uint8_t channel, int16_t *raw) { *raw = 1000; return true; }
-float ads1115_raw_to_temp(int16_t raw) { return 25; }
+float ntc_read_celsius(void) { return failure == NONE && passes == 1 ? 25.0f : NAN; }
 
 BaseType_t xTaskCreate(void (*task)(void *), const char *name, uint32_t stack,
                        void *arg, UBaseType_t priority, void *handle) {
@@ -316,7 +319,18 @@ static void test_charge_dispatch(void) {
     REQUIRE(s_core.charging_monitor.state == CHARGING_MONITOR_IDLE);
 }
 
+static void test_ntc_divider(void) {
+    // At 25 C, 10 kOhm in parallel with R29 gives about 479 mV.
+    REQUIRE(fabsf(ntc_mv_to_celsius(479) - 25.0f) < 0.2f);
+    REQUIRE(ntc_mv_to_celsius(300) > 25.0f);
+    REQUIRE(ntc_mv_to_celsius(700) < 25.0f);
+    REQUIRE(isnan(ntc_mv_to_celsius(0)));
+    REQUIRE(isnan(ntc_mv_to_celsius(1048)));
+    REQUIRE(isnan(ntc_mv_to_celsius(NAN)));
+}
+
 int main(void) {
+    test_ntc_divider();
     const struct rlimit no_core = {0, 0};
     if (setrlimit(RLIMIT_CORE, &no_core)) return EXIT_FAILURE;
     unsigned cases = 0;

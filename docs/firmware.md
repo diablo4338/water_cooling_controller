@@ -7,8 +7,7 @@ The ESP-IDF project lives under `firmware/`.
 - Build entry: `firmware/CMakeLists.txt`
 - Active config: `firmware/sdkconfig`
 
-The firmware implements the [load controller](load_controller.md): an RTC-retained
-idle/working state machine, synchronous ADS1115/INA226 reads, static DC outputs
-and a one-second deep-sleep cycle. BLE exposes pairing and authorization only.
-The metrics component contains the two sensor adapters, without background
-sampling, tachometry or telemetry aggregation.
+The [load controller](load_controller.md) retains its state in RTC memory.
+The hardware driver in `firmware/src/ble_protocol/hw/ntc.c` reads the thermistor
+on GPIO0 through ADC1_CH0. GPIO2 powers the divider during sampling.
+The metrics component reads voltage and current from the INA226 over I²C.

@@ -3,7 +3,7 @@
 ## Components
 
 ```
-ADS1115 + thermal-edge detector ─┐
+ADC1_CH0 + thermal-edge detector ─┐
 INA226 sample adapter            ├──> SERIAL EVENT DISPATCHER ──┬──> Load FSM ───┐
 Timer/deadline scheduler         ┤              ▲              ├──> BLE FSM ────┤
 NimBLE/GAP callbacks             ┤              │              ├──> Buzzer FSM ─┤
@@ -67,7 +67,7 @@ A combined INA226 sample can be represented as one `INA_SAMPLE_OK` with both val
 
 | Producer | Event | Consumers | Required semantics |
 |---|---|---|---|
-| Thermal detector (ADS1115) | `THERMAL_BUTTON_PRESSED` | Load, BLE | One rising edge; skip invalid ADS readings; no implicit repeat |
+| Thermal detector (ADC1_CH0) | `THERMAL_BUTTON_PRESSED` | Load, BLE | One rising edge; skip invalid ADC readings; no implicit repeat |
 | INA226 adapter | `INA_SAMPLE_OK` | Load for current; Buzzer for requested voltage | Correlated request id/context; only valid finite values |
 | INA226 adapter | `INA_SAMPLE_FAILED` | Load and Buzzer | Load resets low-current pending; Buzzer decides from operation context |
 | INA226 adapter and scheduler | Periodic samples, failures and deadline checks | Charging Monitor | Dispatcher correlates periodic request IDs before delivery |

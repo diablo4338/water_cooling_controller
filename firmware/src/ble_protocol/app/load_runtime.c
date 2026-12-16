@@ -15,7 +15,8 @@
 #include "freertos/task.h"
 
 #include "action_executor.h"
-#include "ads1115.h"
+#include "ntc.h"
+#include "shared_i2c_bus.h"
 #include "buzzer_fsm.h"
 #include "buzzer_init.h"
 #include "boot_check.h"
@@ -39,12 +40,6 @@
 #define TAG "runtime"
 
 #define RETAINED_MAGIC 0x4C4F410BU
-/* Physical ADS input 2 maps to logical temperature channel 4. */
-#define BUTTON_ADS_INPUT 2
-#define PAIR_BUTTON_GPIO GPIO_NUM_19
-#define PAIR_BUTTON_ACTIVE_LEVEL 0
-#define BUTTON_LED_GPIO GPIO_NUM_1
-
 #define PERIODIC_INTERVAL_US (1000LL * 1000LL)
 #define DEADLINE_CHECK_INTERVAL_US (10LL * 1000LL)
 #define SLEEP_CHECK_INTERVAL_US (250LL * 1000LL)
@@ -518,7 +513,7 @@ static void handle_pair_button_locked(int64_t now_us) {
     }
 
     s_retained.reset_button_was_down = true;
-    ESP_LOGI(TAG, "GPIO19 button pressed action=global_reset");
+    ESP_LOGI(TAG, "SW2 button pressed action=global_reset");
 
     esp_err_t config_err = runtime_config_reset_defaults();
     if (config_err != ESP_OK) {
@@ -562,19 +557,14 @@ static void periodic_cycle_locked(int64_t now_us) {
         .require_new_press = true,
     };
 
-    int16_t raw = 0;
-    float temperature = NAN;
-    if (ads1115_init() && ads1115_read_raw(BUTTON_ADS_INPUT, &raw) &&
-        raw >= 500) {
-        temperature = ads1115_raw_to_temp(raw);
-    }
+    float temperature = ntc_read_celsius();
 
     bool pressed = load_state_update_button(&s_retained.load, &policy,
                                             temperature);
     snapshot_set_temperature(temperature);
 
     esp_err_t led_err = gpio_set_level(
-        BUTTON_LED_GPIO, s_retained.load.button_was_pressed ? 1 : 0);
+        BUTTON_LED_GPIO, s_retained.load.button_was_pressed ? 0 : 1);
     if (led_err != ESP_OK) {
         ESP_LOGW(TAG, "button LED set failed: %s", esp_err_to_name(led_err));
     }
@@ -722,19 +712,21 @@ void load_runtime_init(void) {
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    require_boot_ok(gpio_config(&led), "button LED configuration");
     require_boot_ok(gpio_set_level(BUTTON_LED_GPIO,
-                                   s_retained.load.button_was_pressed ? 1 : 0),
+                                   s_retained.load.button_was_pressed ? 0 : 1),
                     "button LED level");
+
+    require_boot_ok(gpio_config(&led), "button LED configuration");
 
     bool reed_pin_ready =
         GPIO_IS_VALID_GPIO(BOARD_REED_SWITCH_GPIO) &&
         BOARD_REED_SWITCH_GPIO != GPIO_NUM_0 &&
-        BOARD_REED_SWITCH_GPIO != GPIO_NUM_1 &&
-        BOARD_REED_SWITCH_GPIO != GPIO_NUM_3 &&
-        BOARD_REED_SWITCH_GPIO != GPIO_NUM_4 &&
-        BOARD_REED_SWITCH_GPIO != GPIO_NUM_5 &&
-        BOARD_REED_SWITCH_GPIO != GPIO_NUM_10 &&
+        BOARD_REED_SWITCH_GPIO != BOARD_TEMP_EXCITE_GPIO &&
+        BOARD_REED_SWITCH_GPIO != BUTTON_LED_GPIO &&
+        BOARD_REED_SWITCH_GPIO != BOARD_BUZZER_GPIO &&
+        BOARD_REED_SWITCH_GPIO != SHARED_I2C_SDA_GPIO &&
+        BOARD_REED_SWITCH_GPIO != SHARED_I2C_SCL_GPIO &&
+        BOARD_REED_SWITCH_GPIO != BOARD_LOAD_GPIO &&
         BOARD_REED_SWITCH_GPIO != PAIR_BUTTON_GPIO;
     if (!reed_pin_ready) {
         ESP_LOGE(TAG, "reed switch GPIO assignment is invalid or conflicts");

@@ -8,6 +8,10 @@
 typedef int gpio_num_t;
 
 #define GPIO_NUM_0 0
+#define GPIO_NUM_2 2
+#define GPIO_NUM_7 7
+#define GPIO_NUM_8 8
+#define GPIO_NUM_18 18
 #define GPIO_NUM_1 1
 #define GPIO_NUM_3 3
 #define GPIO_NUM_10 10

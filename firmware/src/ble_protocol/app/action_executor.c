@@ -3,7 +3,7 @@
 
 #include <sys/time.h>
 
-#include "driver/gpio.h"
+#include "board_config.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -41,7 +41,7 @@ static void phase_callback(void *owner) {
 
 static bool prepare_buzzer(void *owner) {
     const gpio_config_t output = {
-        .pin_bit_mask = 1ULL << GPIO_NUM_0,
+        .pin_bit_mask = 1ULL << BOARD_BUZZER_GPIO,
         .mode = GPIO_MODE_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -59,7 +59,7 @@ static bool prepare_buzzer(void *owner) {
 
 static void phase_lock(void) { portENTER_CRITICAL(&s_beep_mux); }
 static void phase_unlock(void) { portEXIT_CRITICAL(&s_beep_mux); }
-static bool phase_level(bool high) { return gpio_set_level(GPIO_NUM_0, high) == ESP_OK; }
+static bool phase_level(bool high) { return gpio_set_level(BOARD_BUZZER_GPIO, high) == ESP_OK; }
 static bool phase_arm(uint64_t us) { return esp_timer_start_once(s_beep_timer, us) == ESP_OK; }
 static bool phase_armed(void) { return esp_timer_is_active(s_beep_timer); }
 static bool phase_stop(void) {

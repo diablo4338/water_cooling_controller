@@ -29,7 +29,7 @@ Key artifacts:
 - `firmware/src/ble_protocol/pairing/conn_guard.c` - connection handle constraints.
 - `firmware/src/ble_protocol/pairing/crypto.c`, `ecdh.c`, `host_verify.c` - cryptography and host identity checks.
 - `firmware/src/ble_protocol/pairing/storage.c` - ring-buffer storage for up to 5 trusted host/key entries in NVS.
-- `firmware/src/metrics/` - ADS1115 and INA226 adapters.
+- `firmware/src/metrics/` - INA226 adapter. The NTC driver in `firmware/src/ble_protocol/hw/` uses ADC1_CH0.
 - `firmware/tests/` - firmware test sources compiled when `PAIR_RUN_TESTS=1`.
 - `firmware/build/` - ESP-IDF build artifacts.
 

@@ -25,7 +25,6 @@
 #include "unity_test_runner.h"
 void pair_tests_force_link(void);
 void conn_guard_tests_force_link(void);
-void metrics_tests_force_link(void);
 void load_state_tests_force_link(void);
 void runtime_config_tests_force_link(void);
 void buzzer_tests_force_link(void);
@@ -65,7 +64,6 @@ void app_main(void) {
 #ifdef PAIR_RUN_TESTS
     pair_tests_force_link();
     conn_guard_tests_force_link();
-    metrics_tests_force_link();
     load_state_tests_force_link();
     runtime_config_tests_force_link();
     buzzer_tests_force_link();

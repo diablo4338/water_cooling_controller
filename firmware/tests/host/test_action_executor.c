@@ -154,9 +154,9 @@ int64_t esp_timer_get_time(void) {
 }
 
 esp_err_t gpio_set_level(gpio_num_t gpio_num, int level) {
+    CHECK(gpio_num == GPIO_NUM_7 || gpio_num == GPIO_NUM_10);
     if (require_on_writes) {
-        CHECK((gpio_num == GPIO_NUM_3 && level == 1) ||
-              (gpio_num == GPIO_NUM_10 && level == 0));
+        CHECK(gpio_num == GPIO_NUM_10 && level == 1);
     }
     if (fail_write && fail_write == gpio_num) return ESP_FAIL;
     if (fail_next_gpio_set) {
@@ -169,7 +169,7 @@ esp_err_t gpio_set_level(gpio_num_t gpio_num, int level) {
 }
 
 int gpio_get_level(gpio_num_t gpio_num) {
-    if (restoring) CHECK(releases == ((1U << 3) | (1U << 10)));
+    if (restoring) CHECK(releases == (1U << 10));
     if (wrong_read && wrong_read == gpio_num) return !gpio_levels[gpio_num];
     if (fail_next_gpio_get) {
         --fail_next_gpio_get;
@@ -179,8 +179,8 @@ int gpio_get_level(gpio_num_t gpio_num) {
     return gpio_levels[gpio_num];
 }
 esp_err_t gpio_config(const gpio_config_t *config) {
-    if (config->pin_bit_mask == (1U << GPIO_NUM_0)) return ESP_OK;
-    CHECK(config->pin_bit_mask == ((1U << 3) | (1U << 10)));
+    if (config->pin_bit_mask == (1U << GPIO_NUM_7)) return ESP_OK;
+    CHECK(config->pin_bit_mask == (1U << 10));
     CHECK(config->mode == GPIO_MODE_INPUT_OUTPUT);
     ++configs;
     return fail_config ? ESP_FAIL : ESP_OK;
@@ -339,9 +339,11 @@ static void test_first_on_command(void) {
 static void test_output_recovery(void) {
     restoring = true;
     fail_hold = 10;
-    CHECK(load_output_hold() == ESP_FAIL && held_pins == (1U << 3));
+    CHECK(load_output_hold() == ESP_FAIL && !held_pins);
     fail_hold = 0;
-    for (int pin = 3; pin <= 10; pin += 7) {
+    CHECK(load_output_hold() == ESP_OK && held_pins == (1U << 10));
+    {
+        const int pin = GPIO_NUM_10;
         releases = 0;
         fail_write = pin;
         CHECK(load_output_restore(true) == ESP_FAIL && !releases);
@@ -354,12 +356,12 @@ static void test_output_recovery(void) {
         CHECK(load_output_restore(true) == ESP_FAIL);
         fail_release = 0;
         CHECK(load_output_restore(false) == ESP_OK && !held_pins);
-        CHECK(!gpio_levels[3] && gpio_levels[10]);
+        CHECK(!gpio_levels[10]);
         wrong_read = pin;
         CHECK(load_output_restore(true) == ESP_FAIL);
         CHECK(load_output_set(false) == ESP_FAIL);
         CHECK(load_output_set(true) == ESP_FAIL);
-        CHECK(gpio_levels[3] && !gpio_levels[10]);
+        CHECK(gpio_levels[10]);
         wrong_read = 0;
     }
     unsigned before = configs;
@@ -371,7 +373,7 @@ static void test_output_recovery(void) {
     CHECK(!action_executor_submit(&restore));
     execute_next();
     CHECK(count_events(RTEVT_LOAD_GPIO_FAILED, 41) == 1);
-    CHECK(gpio_levels[3] && !gpio_levels[10]);
+    CHECK(gpio_levels[10]);
     restore.operation_id++;
     submit_and_execute(restore);
     CHECK(count_events(RTEVT_LOAD_GPIO_APPLIED, 42) == 1);
@@ -391,20 +393,20 @@ int main(void) {
         .error_off_ms = 40, .error_repeats = 3,
     };
     CHECK(buzzer_fsm_init(&owner, &buzzer_io));
-    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(!gpio_levels[GPIO_NUM_7]);
     CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_ERROR, ++now_us));
     CHECK(!buzzer_fsm_init(&owner, &buzzer_io));
-    CHECK(gpio_levels[GPIO_NUM_0]);
+    CHECK(gpio_levels[GPIO_NUM_7]);
     event_publish_result = false;
     for (int i = 0; i < 5; ++i) {
-        CHECK(gpio_levels[GPIO_NUM_0] == !(i % 2));
+        CHECK(gpio_levels[GPIO_NUM_7] == !(i % 2));
         CHECK(s_beep_timer->deadline_us - now_us == (i % 2 ? 40000 : 80000));
         CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, now_us));
         phase_callback(&owner); /* stale callback */
         CHECK(owner.state == BUZZER_FSM_BEEPING);
         expire_phase();
     }
-    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(!gpio_levels[GPIO_NUM_7]);
     CHECK(owner.state == BUZZER_FSM_IDLE);
     CHECK(event_count == 0);
     event_publish_result = true;
@@ -414,31 +416,31 @@ int main(void) {
     CHECK(owner.state == BUZZER_FSM_IDLE);
     fail_next_timer_start = 1;
     CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
-    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(!gpio_levels[GPIO_NUM_7]);
     CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_ERROR, ++now_us));
     fail_next_timer_start = 1;
     expire_phase();
     CHECK(owner.state == BUZZER_FSM_IDLE);
-    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(!gpio_levels[GPIO_NUM_7]);
 
     CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_ERROR, ++now_us));
     expire_phase();
     fail_next_gpio_set = 1;
     expire_phase();
     CHECK(owner.state == BUZZER_FSM_IDLE);
-    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(!gpio_levels[GPIO_NUM_7]);
 
     CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
     fail_next_gpio_set = 2;
     expire_phase();
     CHECK(owner.state == BUZZER_FSM_FAULT);
-    CHECK(gpio_levels[GPIO_NUM_0]);
+    CHECK(gpio_levels[GPIO_NUM_7]);
     CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
     buzzer_check_deadline(&owner);
     CHECK(owner.state == BUZZER_FSM_FAULT);
     buzzer_check_deadline(&owner);
     CHECK(owner.state == BUZZER_FSM_IDLE);
-    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(!gpio_levels[GPIO_NUM_7]);
 
     CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_ERROR, ++now_us));
     now_us += 400000;
@@ -448,7 +450,7 @@ int main(void) {
     fail_stop = true;
     now_us += 400000;
     buzzer_check_deadline(&owner);
-    CHECK(owner.state == BUZZER_FSM_FAULT && !gpio_levels[GPIO_NUM_0]);
+    CHECK(owner.state == BUZZER_FSM_FAULT && !gpio_levels[GPIO_NUM_7]);
     fail_stop = false;
     buzzer_check_deadline(&owner);
     CHECK(owner.state == BUZZER_FSM_IDLE && !s_beep_timer->active);
@@ -457,18 +459,18 @@ int main(void) {
     for (size_t i = 0; i < ACTION_QUEUE_DEPTH; ++i) CHECK(action_executor_submit(&queued));
     CHECK(!action_executor_submit(&queued));
     CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
-    CHECK(gpio_levels[GPIO_NUM_0]);
+    CHECK(gpio_levels[GPIO_NUM_7]);
     now_us += 400000;
     buzzer_check_deadline(&owner);
     CHECK(owner.state == BUZZER_FSM_IDLE && !s_beep_timer->active);
     CHECK(buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
     phase_callback(&owner);
-    CHECK(gpio_levels[GPIO_NUM_0]);
+    CHECK(gpio_levels[GPIO_NUM_7]);
     config.enabled = false;
     expire_phase();
     CHECK(!buzzer_try_play(&owner, &config, BUZZER_PATTERN_NORMAL, ++now_us));
     for (size_t i = 0; i < ACTION_QUEUE_DEPTH; ++i) execute_next();
-    CHECK(!gpio_levels[GPIO_NUM_0]);
+    CHECK(!gpio_levels[GPIO_NUM_7]);
 
     reset_events();
     runtime_command_t load_off = runtime_command_make(RCMD_LOAD_OUTPUT_OFF, 7);
@@ -481,16 +483,14 @@ int main(void) {
     load_on.bool_value = true;
     submit_and_execute(load_on);
     CHECK(count_events(RTEVT_LOAD_GPIO_APPLIED, 8) == 1);
-    CHECK(gpio_levels[GPIO_NUM_3] == 1);
-    CHECK(gpio_levels[GPIO_NUM_10] == 0);
+    CHECK(gpio_levels[GPIO_NUM_10] == 1);
 
     reset_events();
     event_publish_result = false;
     load_off.operation_id = 14;
     submit_and_execute(load_off);
     event_publish_result = true;
-    CHECK(gpio_levels[GPIO_NUM_3] == 0);
-    CHECK(gpio_levels[GPIO_NUM_10] == 1);
+    CHECK(gpio_levels[GPIO_NUM_10] == 0);
     runtime_command_t verify_off =
         runtime_command_make(RCMD_LOAD_OUTPUT_VERIFY, 14);
     verify_off.bool_value = false;
@@ -505,8 +505,7 @@ int main(void) {
     load_on.operation_id = 15;
     submit_and_execute(load_on);
     event_publish_result = true;
-    CHECK(gpio_levels[GPIO_NUM_3] == 1);
-    CHECK(gpio_levels[GPIO_NUM_10] == 0);
+    CHECK(gpio_levels[GPIO_NUM_10] == 1);
     runtime_command_t verify_on =
         runtime_command_make(RCMD_LOAD_OUTPUT_VERIFY, 15);
     verify_on.bool_value = true;
@@ -517,12 +516,12 @@ int main(void) {
     CHECK(events[event_count - 1].error == ESP_OK);
 
     reset_events();
-    gpio_levels[GPIO_NUM_10] = 1;
+    gpio_levels[GPIO_NUM_10] = 0;
     verify_on.operation_id = 16;
     submit_and_execute(verify_on);
     CHECK(!events[event_count - 1].bool_value);
     CHECK(events[event_count - 1].error == ESP_OK);
-    CHECK(gpio_levels[GPIO_NUM_10] == 1);
+    CHECK(gpio_levels[GPIO_NUM_10] == 0);
 
     reset_events();
     fail_next_gpio_get = 1;

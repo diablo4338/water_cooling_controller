@@ -1,6 +1,6 @@
 # Load controller firmware
 
-The normal firmware path restores its RTC state and output pins, samples ADS1115
+The normal firmware path restores its RTC state and load output, samples the NTC on ADC1_CH0
 and INA226, advances the load state machine, applies a static DC output, and enters
 deep sleep for the configured interval (default 5 seconds). Boot and measurement time is additional.
 BLE is started only in the pairing/authorization service window.
@@ -11,11 +11,11 @@ and RTC continuation are described in [Charging and sleep](../firmware/docs/arch
 ## Current defaults
 
 - Initial state after power-on, reset or invalid retained state: `idle`, load off.
-- Button: logical temperature channel 4 (zero-based channel 3, ADS1115 input AIN2).
+- Button: NTC on J3, read through GPIO0. GPIO2 goes low to enable Q6 during sampling.
   A press occurs when the current valid temperature is at least 2 °C above the
   median of the preceding five valid readings. Five readings are needed before
   the first press can be detected. Invalid ADC data leaves the button state and
-  the history unchanged. The ADC is sampled only after timer wakeups, so a
+  the history unchanged. The runtime samples periodically, so a
   transient that begins and ends between samples cannot be detected.
 - `idle` + a new press: `working`, load at 100%.
 - `working`: button presses do not change the state, but each newly detected
@@ -28,8 +28,8 @@ and RTC continuation are described in [Charging and sleep](../firmware/docs/arch
   riding with the light off keeps the output powered without startup beeps.
   A sample at/above the threshold or a failed INA read also resets the timeout.
 - After timeout, the button must be released and pressed again to restart.
-- GPIO1 LED is on while the thermal button is pressed and off after release.
-- GPIO0 buzzer sounds for 0.5 seconds on a new thermal-button press. If the INA
+- GPIO8 LED is on while the thermal button is pressed and off after release.
+- GPIO7 buzzer sounds for 0.5 seconds on a new thermal-button press. If the INA
   bus voltage is below the buzzer threshold at startup, it sounds for 1.5 seconds.
   After more than 10 seconds of valid readings below the threshold, it sounds for
   1 second once per low-voltage episode. An invalid or recovered reading resets
@@ -39,7 +39,7 @@ and RTC continuation are described in [Charging and sleep](../firmware/docs/arch
   a muted command completes silently. An already playing sound may finish.
   The normal command queue, timers and sleep cycle are unchanged; there is no
   separate mute event, queue cleanup or configuration generation counter.
-- Pressing the GPIO19 reset button clears all trusted clients, writes factory
+- Pressing the GPIO3 reset button clears all trusted clients, writes factory
   runtime parameters to NVS, disconnects the active client and opens pairing.
   The reset runs once while the button is held, including across deep sleep.
   Deep Sleep wakeup uses only the configured timer; GPIO wakeup is not enabled.
@@ -60,7 +60,7 @@ The buzzer threshold (default 7 V, 0 disables voltage alerts), low-voltage delay
 (10 s), the three signal durations (0.5 / 1 / 1.5 s), and global buzzer enable
 can be changed over BLE. Once the controller confirms disabling the buzzer, the
 client displays its remaining buzzer settings as read-only.
-The GPIO19 global reset restores the factory values for every runtime parameter,
+The GPIO3 global reset restores the factory values for every runtime parameter,
 including the 2 °C delta. The active parameters change after the NVS write succeeds.
 
 ## Retention and outputs
@@ -74,18 +74,15 @@ The low-voltage timer and one-alert-per-episode flag are also retained in RTC me
 
 | Output | Off (0%) | On (100%) |
 | --- | --- | --- |
-| GPIO3, high-side enable | 0 | 1 |
-| GPIO10, inverted DC control | 1 | 0 |
-| GPIO2, unused PWM control | 0 | 0 |
+| GPIO10, load enable | 0 | 1 |
 
-No LEDC/PWM is started by the new runtime. All three pins use per-pin hold and
-deep-sleep hold. On wake, output latches and direction are restored before holds
-are released. This follows the [ESP32-C3 GPIO hold requirements](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32c3/api-reference/peripherals/gpio.html).
+GPIO10 uses per-pin hold and deep-sleep hold. On wake, the driver restores
+the output latch and direction before releasing hold. This follows the [ESP32-C3 GPIO hold requirements](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32c3/api-reference/peripherals/gpio.html).
 Retention covers deep sleep, not loss of power.
 
 INA uses a fresh triggered shunt/bus conversion and polls the conversion-ready
 flag with a bounded timeout, following the [INA226 datasheet](https://www.ti.com/lit/ds/symlink/ina226.pdf).
-The existing ADC conversion and INA calibration are retained.
+The NTC driver averages eight calibrated ADC readings and accounts for R29 in parallel with the sensor.
 
 ## BLE connection window
 
@@ -126,8 +123,8 @@ retention and combined-signal priority. Host FSM tests cover button cues while
 working, voltage-based duration selection and queuing during another buzzer cue.
 They are included in the existing `PAIR_RUN_TESTS` build.
 
-Check GPIO3, GPIO10, GPIO2 and the GPIO1 LED with an oscilloscope across sleep entry, reset,
+Check GPIO3, GPIO10, GPIO2 and the GPIO8 LED with an oscilloscope across sleep entry, reset,
 bootloader and application wakeup, both on and off. Verify no load interruption
-in `working`, five-minute shutdown, sensor-disconnect behavior, ten-second trust
+in `working`, five-minute shutdown, sensor-disconnect behavior, SW2 trust
 reset, metric read/notifications, and pairing and reauthorization through the service window. These electrical and BLE checks
 require a connected board.

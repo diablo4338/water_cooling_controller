@@ -1,6 +1,6 @@
 # Components and responsibilities
 
-1. **Thermal detector / ADS1115** identifies a qualified *edge* and emits `THERMAL_BUTTON_PRESSED` once per press, not every sample.
+1. **Thermal detector / ADC1_CH0** identifies a qualified *edge* and emits `THERMAL_BUTTON_PRESSED` once per press, not every sample.
 2. **INA226 driver** returns real sample or error. It does not command load or buzzer. Do not change the existing bounded driver timing/retries for architectural reasons.
 3. **Load FSM** manages desired/confirmed output, low-current shutdown timer, and start/stop ordering. Restorable across Deep Sleep.
 4. **BLE lifecycle FSM** manages single on-demand NimBLE initialization, advertising window and connection deadline. Distinct from existing pairing and authorization FSMs.

@@ -30,7 +30,12 @@ REED_DETECTOR_TARGET := test_reed_detector
 LOAD_CHARGING_TARGET := test_load_charging
 RUNTIME_CONFIG_TARGET := test_runtime_config
 
+.DEFAULT_GOAL := all
 .PHONY: all test clean
+
+$(BOOT_TARGET) $(INA226_TARGET): ../../src/i2c_bus/shared_i2c_bus.h
+$(BOOT_TARGET): ../../src/ble_protocol/hw/ntc_conversion.h
+$(BOOT_TARGET) $(INA226_TARGET) $(BUZZER_INIT_TARGET) $(ACTION_EXECUTOR_TARGET): ../../src/ble_protocol/hw/board_config.h
 
 all: test_charging_monitor $(TARGET) $(EVENT_BUS_TARGET) $(BLE_LIFECYCLE_TARGET) $(ACTION_EXECUTOR_TARGET) $(BUZZER_INIT_TARGET) $(BOOT_TARGET) $(REED_DETECTOR_TARGET) $(LOAD_CHARGING_TARGET) $(RUNTIME_CONFIG_TARGET)
 

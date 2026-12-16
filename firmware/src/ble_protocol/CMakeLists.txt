@@ -15,6 +15,7 @@ set(SRCS
     "control/runtime_config.c"
     "control/reed_detector.c"
     "hw/load_output.c"
+    "hw/ntc.c"
     "ble/access.c"
     "ble/load_metrics_ble.c"
     "ble/gap.c"
@@ -43,7 +44,7 @@ endif()
 idf_component_register(SRCS ${SRCS}
                        INCLUDE_DIRS "." "app" "ble" "control" "pairing" "hw"
                        REQUIRES bt mbedtls nvs_flash driver esp_timer i2c_bus log freertos metrics
-                       PRIV_REQUIRES unity)
+                       PRIV_REQUIRES unity esp_adc)
 
 # Keep lifecycle diagnostics available even when the global default is WARN.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_INFO)
