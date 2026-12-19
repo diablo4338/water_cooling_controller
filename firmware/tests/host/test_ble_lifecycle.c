@@ -307,6 +307,27 @@ static void test_pair_finish_targets_current_connection(void) {
     CHECK(runtime.core.ble.state == BLE_FSM_CONNECTED);
 }
 
+static void test_post_pair_window(void) {
+    test_runtime_t r;
+    init_runtime(&r);
+    step(&r, event(RTEVT_BLE_PAIRING_REQUEST, 0), 0);
+    sync_host(&r, 1000000);
+    connect_client(&r, 9, 2000000);
+    runtime_event_t e = event(RTEVT_CLIENT_DISCONNECTED, 3000000);
+    e.pairing_completed = true;
+    e.operation_id = r.core.ble.operation_id;
+    e.conn_handle = 10;
+    step(&r, e, 3000000);
+    CHECK(r.core.ble.state == BLE_FSM_CONNECTED);
+    e.conn_handle = 9;
+    step(&r, e, 3000000);
+    CHECK(r.core.ble.state == BLE_FSM_ADVERTISING);
+    CHECK(r.core.ble.window_deadline_us == 63000000);
+    CHECK(r.start_count == 1 && r.stop_count == 0);
+    step(&r, event(RTEVT_DEADLINE_CHECK, 63000000), 63000000);
+    CHECK(r.core.ble.state == BLE_FSM_STOPPING);
+}
+
 static void test_host_reset_stops_current_window(void) {
     test_runtime_t runtime;
     init_runtime(&runtime);
@@ -557,6 +578,7 @@ int main(void) {
          test_advertising_deadline_needs_no_complete_callback},
         {"connected_until_disconnect", test_connected_survives_window_and_stops_on_disconnect},
         {"pairing_press_restarts_after_shutdown", test_pairing_press_restarts_after_shutdown},
+        {"post_pair_window", test_post_pair_window},
         {"pair_finish_targets_current_connection", test_pair_finish_targets_current_connection},
         {"host_reset_stops_current_window", test_host_reset_stops_current_window},
         {"stop_failure_and_late_ack", test_stop_failure_and_late_ack},

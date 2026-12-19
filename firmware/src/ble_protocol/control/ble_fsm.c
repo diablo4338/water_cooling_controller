@@ -60,7 +60,6 @@ static void begin_start(ble_fsm_t *fsm, const ble_fsm_config_t *config,
 
     runtime_command_t command = runtime_command_make(RCMD_BLE_START,
                                                       fsm->operation_id);
-    command.allow_auto_pair = mode == BLE_WINDOW_TIMED;
     runtime_command_list_push(commands, &command);
 }
 
@@ -257,7 +256,8 @@ void ble_fsm_step(ble_fsm_t *fsm, const runtime_event_t *event,
             if (fsm->state == BLE_FSM_CONNECTED && current_operation &&
                 event->conn_handle == fsm->conn_handle) {
                 fsm->conn_handle = UINT16_MAX;
-                if (resume_advertising(fsm, now_us)) {
+                if (event->pairing_completed) extend_window(fsm, config, now_us);
+                if (event->pairing_completed || resume_advertising(fsm, now_us)) {
                     fsm->state = BLE_FSM_ADVERTISING;
                     advertise(fsm, false, commands);
                 } else {

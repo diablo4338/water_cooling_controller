@@ -77,7 +77,10 @@ esp_err_t gpio_set_level(gpio_num_t pin, int level) {
     if (pin == BUTTON_LED_GPIO) led = !level;
     return failure == LED_LEVEL && pin == GPIO_NUM_8 ? ESP_FAIL : ESP_OK;
 }
-int gpio_get_level(gpio_num_t pin) { return 1; }
+static bool sw2_down;
+static unsigned trust_resets, config_resets;
+static bool testing_sw2;
+int gpio_get_level(gpio_num_t pin) { return !(pin == PAIR_BUTTON_GPIO && sw2_down); }
 esp_err_t gpio_install_isr_service(int flags) {
     if (failure == ISR_ALREADY_INSTALLED) return ESP_ERR_INVALID_STATE;
     return failure == ISR_SERVICE ? ESP_FAIL : ESP_OK;
@@ -132,7 +135,7 @@ bool event_bus_receive(runtime_event_t *event, uint32_t timeout_ms) {
         REQUIRE(!presses && !led && !s_retained.load.button_was_pressed);
         REQUIRE(!s_retained.load.temperature_count);
         REQUIRE(on == power_events && starts == power_events && restores == reboot_events);
-        REQUIRE(activations == (power_events && failure != PAIRED));
+        REQUIRE(!activations && !pairing);
         REQUIRE(attempts == (failure == RESUME_IDLE_FAIL ? 2 : resume ? 1 : 0));
         if (power_events) {
             REQUIRE(s_core.load.state == LOAD_FSM_STARTING);
@@ -240,8 +243,8 @@ bool pair_mode_is_active(void) { return pairing; }
 bool pair_mode_activate(void) { ++activations; pairing = true; return true; }
 void pair_mode_deactivate(void) { pairing = false; }
 uint32_t pair_mode_deadline_ms(void) { return 0; }
-void trust_reset(void) { _exit(5); }
-esp_err_t runtime_config_reset_defaults(void) { return ESP_OK; }
+void trust_reset(void) { REQUIRE(testing_sw2); ++trust_resets; }
+esp_err_t runtime_config_reset_defaults(void) { ++config_resets; return ESP_OK; }
 bool gap_take_pending_disconnect(runtime_event_t *out) { return false; }
 void gap_publish_metrics(void) {}
 float ntc_read_celsius(void) { return failure == NONE && passes == 1 ? 25.0f : NAN; }
@@ -329,6 +332,48 @@ static void test_ntc_divider(void) {
     REQUIRE(isnan(ntc_mv_to_celsius(NAN)));
 }
 
+static void test_sw2(int64_t held_us) {
+    testing_sw2 = true;
+    failure = NONE;
+    locked = true;
+    pairing = false;
+    trust_resets = config_resets = activations = starts = 0;
+    runtime_core_init(&s_core, NULL, NULL, NULL, false, false, 0, false, false, 0);
+    REQUIRE(buzzer_fsm_init(&s_core.buzzer, &buzzer_io));
+    sw2_down = true;
+    pair_button_isr(NULL);
+    handle_pair_button_locked(0, 0);
+    handle_pair_button_locked(held_us, held_us);
+    power_snapshot_t snapshot;
+    load_runtime_get_power_snapshot(&snapshot);
+    REQUIRE(snapshot.critical_pending && !trust_resets && !config_resets && !starts);
+    sw2_down = false;
+    handle_pair_button_locked(held_us, held_us);
+    handle_pair_button_locked(held_us + 29999, held_us + 29999);
+    REQUIRE(!starts && !trust_resets && !config_resets);
+    handle_pair_button_locked(held_us + 30000, held_us + 30000);
+    handle_pair_button_locked(held_us + 60000, held_us + 60000);
+    REQUIRE(starts == 1 && !s_pair_button.active);
+    REQUIRE(trust_resets == (held_us >= 5000000));
+    REQUIRE(config_resets == (held_us >= 10000000));
+    REQUIRE(activations == trust_resets);
+    REQUIRE(pairing == (held_us >= 5000000));
+    if (pairing) {
+        runtime_event_t ready = runtime_event_make(RTEVT_BLE_READY, held_us + 70000);
+        ready.operation_id = s_core.ble.operation_id;
+        process_event_locked(&ready);
+        REQUIRE(s_core.ble.state == BLE_FSM_ADVERTISING);
+        uint32_t previous = s_core.ble.adv_request_id;
+        pair_button_isr(NULL);
+        handle_pair_button_locked(held_us + 80000, held_us + 80000);
+        handle_pair_button_locked(held_us + 120000, held_us + 120000);
+        REQUIRE(!pairing && activations == 1 && trust_resets == 1);
+        REQUIRE(s_core.ble.state == BLE_FSM_ADVERTISING);
+        REQUIRE(s_core.ble.adv_request_id != previous);
+    }
+    testing_sw2 = false;
+}
+
 int main(void) {
     test_ntc_divider();
     const struct rlimit no_core = {0, 0};
@@ -349,6 +394,12 @@ int main(void) {
         }
     }
     test_charge_dispatch();
+    test_sw2(100000);
+    test_sw2(4999999);
+    test_sw2(5000000);
+    test_sw2(9999999);
+    test_sw2(10000000);
+    cases += 5;
     ++cases;
     printf("Boot: %u NDEBUG cases passed\n", cases);
     return EXIT_SUCCESS;

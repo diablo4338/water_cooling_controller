@@ -80,4 +80,4 @@ they do not establish real-hardware bus timing.
 - INA failure exactly at low-current cutoff;
 - Deep Sleep requested during beep or unsettled output;
 - power loss / watchdog reset in transient state;
-- GPIO19 physical reset/pairing while thermal startup is active.
+- SW2 (GPIO3) tap, trust reset and factory reset during thermal startup. Verify sleep stays blocked through release debounce.

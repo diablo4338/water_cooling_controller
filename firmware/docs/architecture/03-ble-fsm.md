@@ -14,7 +14,8 @@ States `OFF`, `STARTING`, `ADVERTISING`, `CONNECTED`, `STOPPING`, optional `ERRO
 | ADVERTISING | ADV_COMPLETE without connection | ADVERTISING or STOPPING | Resume advertising while held or within the post-charge window, otherwise stop |
 | CONNECTED | WINDOW_EXPIRED | CONNECTED | Leave client connected until disconnect |
 | CONNECTED | THERMAL_BUTTON_PRESSED | CONNECTED | Ignore for BLE |
-| CONNECTED | CLIENT_DISCONNECTED | ADVERTISING or STOPPING | Resume only during charging or within the remaining post-charge window |
+| CONNECTED | CLIENT_DISCONNECTED after committed PAIR_FINISH | ADVERTISING | Start a fresh 60 s normal connection window or keep the charging window held |
+| CONNECTED | Other CLIENT_DISCONNECTED | ADVERTISING or STOPPING | Resume only during charging or within the remaining post-charge window |
 | STOPPING | THERMAL_BUTTON_PRESSED | STOPPING | Record restart requested |
 | STOPPING | BLE_STOPPED | OFF or STARTING | OFF if no pending press; else STARTING with fresh window |
 | STOPPING | BLE_STOP_FAILED | ERROR | Bounded recovery or safe restart, no premature sleep |
@@ -30,7 +31,24 @@ Neither event disconnects an active client. If the stack resets while a window
 is held, retry after confirmed shutdown and five seconds of backoff while awake.
 After deep sleep, detection starts from fresh measurements.
 
-The **GPIO19 physical pairing/reset button** is distinct from the thermal button and retains original global reset/pairing semantics. Verify its BLE window interaction separately; no regression of stored trust credentials or pairing protocol.
+## SW2 on GPIO3
+
+The dispatcher samples active-low SW2 with a monotonic clock. An active press
+blocks sleep until release is stable for 30 ms. The release time determines
+exactly one action, excluding the debounce interval.
+
+| Held before release | Action |
+|---|---|
+| Under 5 s | Request MAIN for 60 s and cancel any PAIR advertisement. Leave a connected session alone. |
+| 5 s to under 10 s | Clear all trust entries and request pairing, preserving runtime settings |
+| 10 s or more | Restore runtime defaults, clear all trust entries and request pairing |
+
+Power-on, thermal input and charging never activate pairing, even with an empty trust store. Only a physical SW2 hold of at least five seconds enables PAIR.
+
+GAP captures the committed finish handle before clearing session state.
+Only the matching disconnect event can reopen advertising in the BLE FSM.
+The termination timer requests a disconnect and does not start the window.
+
 
 On boot after cold boot or Deep Sleep: BLE **not initialized**, FSM `OFF`. Keep NimBLE startup out of normal `app_main` path without a window. Current firmware already gates stack startup via `load_runtime_window_remaining_ms()`. Preserve that behavior while refactoring. `menuconfig` enables BLE code but does not itself turn the radio on.
 

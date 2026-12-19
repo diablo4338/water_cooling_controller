@@ -70,6 +70,7 @@ typedef struct {
     uint16_t conn_handle;
     uint16_t reason;
     bool bool_value;
+    bool pairing_completed; /* CLIENT_DISCONNECTED after a committed PAIR_FINISH */
 } runtime_event_t;
 
 /* Unique within uptime (and reset for host tests). */

@@ -514,6 +514,9 @@ static int gap_event(struct ble_gap_event *event, void *arg) {
 
         case BLE_GAP_EVENT_DISCONNECT: {
             uint16_t handle = event->disconnect.conn.conn_handle;
+            /* The peer may disconnect before the termination timer fires.
+             * Snapshot the finish handle before clear_link resets it. */
+            bool paired = handle == fsm_get_term_conn_handle();
             ESP_LOGI(GAP_TAG, "Disconnected handle=%u reason=0x%X",
                      (unsigned)event->disconnect.conn.conn_handle,
                      (unsigned)event->disconnect.reason);
@@ -521,6 +524,7 @@ static int gap_event(struct ble_gap_event *event, void *arg) {
             runtime_event_t disconnected = runtime_event_make(RTEVT_CLIENT_DISCONNECTED, 0);
             disconnected.operation_id = s_operation_id;
             disconnected.conn_handle = handle;
+            disconnected.pairing_completed = paired;
             disconnected.reason = (uint16_t)event->disconnect.reason;
             disconnected.monotonic_timestamp_us = esp_timer_get_time();
             if (!event_bus_publish(&disconnected)) {

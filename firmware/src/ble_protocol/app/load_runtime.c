@@ -29,6 +29,7 @@
 #include "load_state.h"
 #include "board_config.h"
 #include "pair_mode.h"
+#include "pair_button.h"
 #include "power_manager.h"
 #include "reed_detector.h"
 #include "runtime_config.h"
@@ -39,7 +40,7 @@
 
 #define TAG "runtime"
 
-#define RETAINED_MAGIC 0x4C4F410BU
+#define RETAINED_MAGIC 0x4C4F410CU
 #define PERIODIC_INTERVAL_US (1000LL * 1000LL)
 #define DEADLINE_CHECK_INTERVAL_US (10LL * 1000LL)
 #define SLEEP_CHECK_INTERVAL_US (250LL * 1000LL)
@@ -63,7 +64,6 @@ typedef struct {
     bool buzzer_low_pending;
     bool buzzer_low_alerted;
     int64_t buzzer_low_since_us;
-    bool reset_button_was_down;
     bool ina_voltage_valid;
     float ina_voltage_v;
 } retained_state_t;
@@ -85,6 +85,7 @@ static load_runtime_snapshot_t s_snapshot = {
 
 static portMUX_TYPE s_pair_button_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_pair_button_irq_pending;
+static pair_button_t s_pair_button;
 static bool s_pair_cleanup_pending;
 static bool s_gpio_source_pending;
 static bool s_pin_wakeup_pending;
@@ -329,15 +330,6 @@ static void apply_commands_locked(const runtime_command_list_t *commands,
 
     for (uint8_t i = 0; i < commands->count; ++i) {
         const runtime_command_t *command = &commands->items[i];
-        /* A charging notification alone must not open a pairing session. */
-        if (command->kind == RCMD_BLE_START &&
-            command->allow_auto_pair &&
-            !fsm_is_paired() && !pair_mode_is_active()) {
-            if (!pair_mode_activate()) {
-                ESP_LOGW(TAG, "pairing mode activation failed");
-            }
-        }
-
         if (command->kind == RCMD_LOAD_OUTPUT_ON ||
             command->kind == RCMD_LOAD_OUTPUT_OFF) {
             ESP_LOGI(TAG, "action load_output=%s op=%u",
@@ -497,43 +489,43 @@ static void process_event_locked(const runtime_event_t *event) {
      * events can arrive every few milliseconds and must not flood BLE. */
 }
 
-static void handle_pair_button_locked(int64_t now_us) {
-    bool pending = take_pair_button_press();
-    bool level_active =
-        gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL;
+static void handle_pair_button_locked(int64_t wall_us, int64_t monotonic_us) {
+    bool edge = take_pair_button_press();
+    bool down = gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL;
+    pair_button_action_t action = pair_button_step(&s_pair_button, edge, down, monotonic_us);
+    if (action == PAIR_BUTTON_NONE) return;
 
-    if (!pending) {
-        if (!level_active) s_retained.reset_button_was_down = false;
+    if (action == PAIR_BUTTON_WINDOW) {
+        ESP_LOGI(TAG, "SW2 released action=ble_window");
+        /* Leave a connected exchange alone. Otherwise a tap requests MAIN,
+         * even when a previous long press is still advertising PAIR. */
+        bool cancel_pairing = s_core.ble.state != BLE_FSM_CONNECTED && pair_mode_is_active();
+        if (cancel_pairing) pair_mode_deactivate();
+        runtime_event_t event = runtime_event_make(RTEVT_BLE_WINDOW_REQUEST, wall_us);
+        process_event_locked(&event);
+        if (cancel_pairing && s_core.ble.state == BLE_FSM_ADVERTISING) {
+            runtime_event_t refresh = runtime_event_make(RTEVT_BLE_ADV_REFRESH, wall_us);
+            process_event_locked(&refresh);
+        }
         return;
     }
 
-    /* Ignore contact bounce while the same physical press is still held. */
-    if (s_retained.reset_button_was_down && level_active) {
-        return;
+    if (action == PAIR_BUTTON_FACTORY_RESET) {
+        ESP_LOGI(TAG, "SW2 released action=factory_reset");
+        esp_err_t err = runtime_config_reset_defaults();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "global reset: config defaults not saved: %s", esp_err_to_name(err));
+        }
+        s_core.warning = (voltage_warning_t){0};
+    } else {
+        ESP_LOGI(TAG, "SW2 released action=reset_trust");
     }
-
-    s_retained.reset_button_was_down = true;
-    ESP_LOGI(TAG, "SW2 button pressed action=global_reset");
-
-    esp_err_t config_err = runtime_config_reset_defaults();
-    if (config_err != ESP_OK) {
-        ESP_LOGE(TAG, "global reset: config defaults not saved: %s",
-                 esp_err_to_name(config_err));
-    }
-
-    s_core.warning = (voltage_warning_t){0};
     trust_reset();
     if (!pair_mode_activate()) {
         ESP_LOGW(TAG, "pairing mode activation failed");
     }
-
-    runtime_event_t event = runtime_event_make(
-        RTEVT_BLE_PAIRING_REQUEST, now_us);
+    runtime_event_t event = runtime_event_make(RTEVT_BLE_PAIRING_REQUEST, wall_us);
     process_event_locked(&event);
-
-    if (gpio_get_level(PAIR_BUTTON_GPIO) != PAIR_BUTTON_ACTIVE_LEVEL) {
-        s_retained.reset_button_was_down = false;
-    }
 }
 
 static void thermal_press_locked(int64_t now_us) {
@@ -620,7 +612,7 @@ static void maybe_request_sleep_locked(int64_t now_us) {
 }
 
 static void scheduler_locked(int64_t wall_now_us, int64_t monotonic_now_us) {
-    handle_pair_button_locked(wall_now_us);
+    handle_pair_button_locked(wall_now_us, monotonic_now_us);
 
     if (s_periodic_pending && monotonic_now_us >= s_periodic_deadline_us) {
         runtime_event_t failed = runtime_event_make(RTEVT_INA_SAMPLE_FAILED, wall_now_us);
@@ -766,9 +758,7 @@ void load_runtime_init(void) {
         }
     }
 
-    if (gpio_get_level(PAIR_BUTTON_GPIO) != PAIR_BUTTON_ACTIVE_LEVEL) {
-        s_retained.reset_button_was_down = false;
-    } else if (!s_retained.reset_button_was_down) {
+    if (gpio_get_level(PAIR_BUTTON_GPIO) == PAIR_BUTTON_ACTIVE_LEVEL) {
         portENTER_CRITICAL(&s_pair_button_mux);
         s_pair_button_irq_pending = true;
         portEXIT_CRITICAL(&s_pair_button_mux);
@@ -896,7 +886,7 @@ void load_runtime_get_power_snapshot(power_snapshot_t *out) {
     out->action_pending = action_executor_pending() > 0 || s_periodic_pending ||
                           s_core.startup.request_id || s_core.shutdown.request_id;
     out->event_pending = event_bus_pending() > 0;
-    out->critical_pending = pair_button_irq_pending() ||
+    out->critical_pending = s_pair_button.active || pair_button_irq_pending() ||
                             s_boot_measurement_pending ||
                             s_reed_publication_pending ||
                             s_reed_publication_fault ||
@@ -927,7 +917,7 @@ static void latch_pair_press(void) {
 
 static bool sample_pair_button(void) {
     if (gpio_get_level(PAIR_BUTTON_GPIO) != PAIR_BUTTON_ACTIVE_LEVEL) return false;
-    if (!s_retained.reset_button_was_down) latch_pair_press();
+    latch_pair_press();
     return true;
 }
 
@@ -987,7 +977,7 @@ bool load_runtime_prepare_sleep(void) {
     if (s_pair_cleanup_pending &&
         (!sleep_op("gpio_intr_disable", gpio_intr_disable(PAIR_BUTTON_GPIO)) ||
          !restore_pair_button())) return false;
-    if (sample_pair_button() || pair_button_irq_pending()) {
+    if (s_pair_button.active || sample_pair_button() || pair_button_irq_pending()) {
         ESP_LOGI(TAG, "sleep aborted: pair button activity");
         return false;
     }

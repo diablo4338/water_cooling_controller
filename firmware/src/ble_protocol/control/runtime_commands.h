@@ -34,7 +34,6 @@ typedef struct {
     uint32_t duration_ms;
     uint16_t conn_handle;
     bool bool_value;
-    bool allow_auto_pair;       /* RCMD_BLE_START only */
 } runtime_command_t;
 
 #define RUNTIME_COMMAND_MAX 12
