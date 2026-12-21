@@ -1,8 +1,8 @@
 # BLE controller settings
 
 Update the Android client and controller firmware together. The configuration
-characteristic carries a fixed 34-byte packet. The first two bytes identify
-the request and the remaining 32 bytes hold the settings. The response is
+characteristic carries a fixed 39-byte packet. The first two bytes identify
+the request and the remaining 37 bytes hold the settings. The response is
 four bytes. Neither packet carries a version number.
 
 ## Sleep type
@@ -11,7 +11,7 @@ Byte 33 is `sleep_type`, an unsigned byte with values
 `0` for deep sleep and `1` for light sleep. The default is deep sleep.
 Use a “Тип сна” selector with “Тяжёлый” and “Лёгкий” choices.
 Invalid values return `CONFIG_STATUS_RANGE` with field ID 17.
-The existing `deep_sleep_ms` interval applies to both modes.
+The new `sleep_ms` interval applies to both modes.
 
 Light sleep stops NimBLE using `nimble_port_stop()`, waits for the host loop
 to return, deletes its FreeRTOS task, then calls `nimble_port_deinit()`.
@@ -31,7 +31,7 @@ The main BLE service UUID is
 
 | Purpose | UUID | Properties | Payload |
 |---|---|---|---|
-| Runtime configuration | `dc881986-aada-4764-bfb9-d79326a6c03a` | Read, Write | 34-byte packet |
+| Runtime configuration | `dc881986-aada-4764-bfb9-d79326a6c03a` | Read, Write | 39-byte packet |
 | Configuration result | `11d1283c-ad34-406d-9d96-7a11c69db086` | Read, Notify | 4-byte result |
 | Load state metric | `a1b2c3d4-0b1c-4a2b-9c3d-4e5f60718281` | Read, Notify | One-byte state value |
 
@@ -54,7 +54,7 @@ integers are unsigned and little-endian. Offsets are zero-based.
 | 6 | 2 | `voltage_max_mv` | `uint16` | Existing field |
 | 8 | 4 | `idle_timeout_s` | `uint32` | Existing field |
 | 12 | 2 | `button_delta_deci_c` | `uint16` | Existing field |
-| 14 | 2 | `deep_sleep_ms` | `uint16` | Existing field |
+| 14 | 2 | `tick_ms` | `uint16` | Delay after a completed cycle |
 | 16 | 2 | `low_voltage_threshold_mv` | `uint16` | Low-battery sound and blinking |
 | 18 | 2 | `buzzer_low_delay_s` | `uint16` | Existing field |
 | 20 | 2 | `buzzer_button_ms` | `uint16` | Existing field |
@@ -65,6 +65,8 @@ integers are unsigned and little-endian. Offsets are zero-based.
 | 29 | 2 | `wheel_min_speed_deci_kmh` | `uint16` | Speed stored in 0.1 km/h units |
 | 31 | 2 | `wheel_circumference_mm` | `uint16` | Circumference in mm |
 | 33 | 1 | `sleep_type` | `uint8` | 0 deep, 1 light |
+| 34 | 4 | `sleep_ms` | `uint32` | Maximum sleep interval |
+| 38 | 1 | `prevent_sleep_while_working` | `uint8` | 0 off, 1 on |
 
 ### Configuration parameters
 
@@ -91,7 +93,9 @@ also be greater than `voltage_min_mv`.
 | `voltage_max_mv` | Existing upper voltage bound, mV | `uint16`, 2 bytes | 8400 | 0–65535; must be greater than `voltage_min_mv` | “High battery threshold”, numeric mV input |
 | `idle_timeout_s` | Existing low-current idle shutdown delay, seconds | `uint32`, 4 bytes | 300 | 0–4294967295 | “Idle timeout”, numeric seconds input |
 | `button_delta_deci_c` | Existing thermal-button threshold delta, 0.1 °C | `uint16`, 2 bytes | 20 | 0–65535 | “Button temperature delta”, numeric 0.1 °C input |
-| `deep_sleep_ms` | Existing timer wake interval, ms | `uint16`, 2 bytes | 5000 | 0–65535 | “Sleep interval”, numeric ms input |
+| `tick_ms` | Pause between cycles | `uint16` | 250 | 250-1000 | Numeric ms input |
+| `sleep_ms` | Timer interval | `uint32` | 5000 | 0-86400000 | Numeric ms input and 4 h preset |
+| `prevent_sleep_while_working` | Keep awake in WORKING | `uint8` | 0 | 0 or 1 | Switch |
 | `low_voltage_threshold_mv` | Shared low-voltage threshold, mV | `uint16`, 2 bytes | 7000 | 0–65535 | Battery section, volts with three decimal places |
 | `buzzer_low_delay_s` | Existing low-voltage buzzer delay, seconds | `uint16`, 2 bytes | 10 | 0–65535 | “Low-voltage buzzer delay”, numeric seconds input |
 | `buzzer_button_ms` | Existing button buzzer duration, ms | `uint16`, 2 bytes | 500 | 0–65535 | “Button beep duration”, numeric ms input |
@@ -152,7 +156,7 @@ The result uses four bytes.
 |---:|---:|---|---|
 | 0 | 2 | `request_id` | `uint16`, little-endian |
 | 2 | 1 | `status` | `uint8`: `0` OK, `1` format, `2` range, `4` voltage ordering, `5` NVS/flash failure |
-| 3 | 1 | `field` | `uint8`: `0` none, `1` idle current, `2` min voltage, `3` max voltage, `4` idle timeout, `5` button delta, `7` sleep interval, `8` low-voltage threshold, `9` low delay, `10` button duration, `11` low duration, `12` combined duration, `13` buzzer enabled, `14` charging blink interval, `15` wheel minimum speed, `16` wheel circumference, `17` sleep type |
+| 3 | 1 | `field` | `uint8`: `0` none, `1` idle current, `2` min voltage, `3` max voltage, `4` idle timeout, `5` button delta, `7` sleep interval, `8` low-voltage threshold, `9` low delay, `10` button duration, `11` low duration, `12` combined duration, `13` buzzer enabled, `14` charging blink interval, `15` wheel minimum speed, `16` wheel circumference, `17` sleep type, `18` tick, `19` sleep policy |
 
 ## Load state metric
 
@@ -172,10 +176,23 @@ level (the load is kept ON during the NEED_CHARGING ON phase).
 ## Current format and examples
 
 An invalid write length returns CONFIG_STATUS_FORMAT without changing settings.
-NVS stores exactly 32 bytes in `runtime_cfg/values`. At startup, missing,
-invalid or incorrectly sized records cause the firmware to use factory
-defaults in RAM. Startup leaves NVS unchanged. The next successful save
-replaces the record. After updating, re-enter custom settings in the app.
+
+## Persistent settings
+
+The BLE packet and NVS record have independent layouts. The NVS key
+`runtime_cfg/values` holds the signature `43 46 47 00` and an unordered set
+of entries. Each entry contains a permanent one-byte field ID followed by
+a little-endian unsigned 32-bit value. NVS replaces the complete record
+on save. Loading never writes to flash.
+
+Assign a new ID for a new setting or an incompatible change in meaning or
+units. Never reuse a retired ID. Register defaults and limits in SETTINGS
+in runtime_config.c. The BLE codec defines the transport layout separately.
+
+Missing or out-of-range fields use their own defaults. Invalid voltage
+bounds reset together. Unknown IDs survive normal saves. A missing or
+unrecognized record starts with factory defaults. Factory reset removes
+the entire settings key, including unknown fields. Pairing data is separate.
 
 The detector assumes one pulse per wheel revolution and uses
 `max_interval_us = round(circumference_mm * 36000 / speed_deci_kmh)`.
@@ -186,11 +203,11 @@ Defaults 2220 mm and 100 deci-km/h give 799200 us. Circumference range is
 Example configuration write using request ID `0x1234` and all defaults:
 
 ```text
-34 12 64 00 C8 19 D0 20 2C 01 00 00 14 00 88 13
-58 1B 0A 00 F4 01 E8 03 DC 05 01 C8 00 64 00 AC 08 00
+34 12 64 00 C8 19 D0 20 2C 01 00 00 14 00 FA 00
+58 1B 0A 00 F4 01 E8 03 DC 05 01 C8 00 64 00 AC 08 00 88 13 00 00 00
 ```
 
-The payload is exactly 34 bytes. For example, offsets 27–32 encode the
+The payload is exactly 39 bytes. For example, offsets 27–32 encode the
 charging interval `0x00C8 = 200 ms`, minimum speed `0x0064 = 100` deci-km/h,
 and wheel circumference `0x08AC = 2220 mm`.
 
@@ -202,7 +219,7 @@ Example successful result for request ID `0x1234`:
 
 ### Client implementation checklist
 
-1. Read and write the full 34-byte packet using little-endian integers.
+1. Read and write the full 39-byte packet using little-endian integers.
 2. Subscribe to the configuration-result characteristic and correlate results
    by the echoed request ID; handle all documented status and field codes.
 3. Reject incorrect lengths for both configuration and acknowledgement.

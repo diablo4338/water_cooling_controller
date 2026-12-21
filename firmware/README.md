@@ -49,9 +49,9 @@ This build enables `PAIR_RUN_TESTS=1`.
 ## Stored formats and paired updates
 
 Firmware and client are updated together. Runtime configuration accepts only
-the current 34-byte v6 format over BLE and in NVS. Unsupported saved settings
-use factory defaults; they are not migrated. A successful save persists the
-current format. Trust storage accepts only the current multi-client blob
+the current 39-byte format over BLE. The [NVS settings record](../docs/client_configuration_changes.md#persistent-settings)
+uses permanent field IDs. New settings receive their defaults on first read.
+Unrecognized records load factory defaults without migration. Trust storage accepts only the current multi-client blob
 (version 2); the former single-client keys are neither read nor migrated.
 Devices containing only that obsolete trust format require pairing again.
 Pairing cryptography and the current multi-client store are unchanged.

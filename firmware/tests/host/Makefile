@@ -72,8 +72,8 @@ $(REED_DETECTOR_TARGET): test_reed_detector.c $(CONTROL_DIR)/reed_detector.c $(C
 $(LOAD_CHARGING_TARGET): test_load_charging.c $(CONTROL_DIR)/runtime_events.c $(CONTROL_DIR)/load_fsm.c $(CONTROL_DIR)/power_manager.c $(wildcard $(CONTROL_DIR)/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ test_load_charging.c $(CONTROL_DIR)/runtime_events.c $(CONTROL_DIR)/load_fsm.c $(CONTROL_DIR)/power_manager.c $(LDLIBS)
 
-$(RUNTIME_CONFIG_TARGET): test_runtime_config.c $(CONTROL_DIR)/runtime_config.c $(CONTROL_DIR)/runtime_config.h stubs/nvs.h stubs/freertos/portmacro.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ test_runtime_config.c $(CONTROL_DIR)/runtime_config.c $(LDLIBS)
+$(RUNTIME_CONFIG_TARGET): test_runtime_config.c $(CONTROL_DIR)/runtime_config.c $(CONTROL_DIR)/settings_store.c $(CONTROL_DIR)/settings_store.h $(CONTROL_DIR)/runtime_config.h stubs/nvs.h stubs/freertos/portmacro.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ test_runtime_config.c $(CONTROL_DIR)/runtime_config.c $(CONTROL_DIR)/settings_store.c $(LDLIBS)
 
 $(BLE_LIFECYCLE_TARGET): test_ble_lifecycle.c $(filter-out test_runtime_fsm.c,$(SOURCES)) $(wildcard $(CONTROL_DIR)/*.h)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)

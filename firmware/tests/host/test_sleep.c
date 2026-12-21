@@ -9,7 +9,7 @@ void run_sleep_attempt(void (*attempt)(void), bool fail, unsigned expected_trans
 
 enum scenario {
     NORMAL, BUS_ERROR, EVENT, ABORT, BUTTON, EXPIRED, TIMER_ERROR, HOLD_ERROR,
-    AUX_ERROR, AFTER_HOLD, LIGHT_ERROR, STARTUP, SHUTDOWN, PERIODIC, CHARGING, BLE, BEEP, REED
+    AUX_ERROR, AFTER_HOLD, LIGHT_ERROR, STARTUP, SHUTDOWN, PERIODIC, CHARGING, BLE, BEEP, WORKING_POLICY, REED
 };
 static enum scenario test;
 static runtime_sleep_type_t mode;
@@ -32,7 +32,8 @@ int __wrap_gettimeofday(struct timeval *tv, void *tz) {
 }
 
 void runtime_config_get(runtime_config_t *out) {
-    *out = (runtime_config_t){.sleep_type = mode, .deep_sleep_ms = 5000};
+    *out = (runtime_config_t){.sleep_type = mode, .sleep_ms = 14400000,
+        .prevent_sleep_while_working = test == WORKING_POLICY};
 }
 
 void sleep_config_read(void) {
@@ -43,6 +44,7 @@ void sleep_config_read(void) {
     }
 }
 
+bool event_bus_delivery_faulted(void) { return false; }
 size_t action_executor_pending(void) { return 0; }
 size_t event_bus_pending(void) { return test == EVENT && reads; }
 bool event_bus_sleep_abort_requested(void) {
@@ -76,7 +78,7 @@ int esp_sleep_get_wakeup_cause(void) {
 }
 esp_err_t esp_sleep_enable_timer_wakeup(uint64_t us) {
     assert(reads == (test == BUS_ERROR ? 1U : 2U));
-    assert(us == (s_core.load.state == LOAD_FSM_NEED_CHARGING ? 900000U : 5000000U));
+    assert(us == (s_core.load.state == LOAD_FSM_NEED_CHARGING ? 900000U : 14400000000ULL));
     ++timers;
     if (timers == 2 && fault == TIMER2) return ESP_FAIL;
     if (timers == 2 && fault == PRESS_BEFORE) held = true;
@@ -211,7 +213,7 @@ void test_runtime_sleep(void) {
         run(NORMAL, LOAD_FSM_WORKING, false);
         for (enum scenario i = NORMAL; i <= REED; ++i) {
             if (i == LIGHT_ERROR && mode != SLEEP_TYPE_LIGHT) continue;
-            run(i, i == EXPIRED || i == CHARGING ? LOAD_FSM_NEED_CHARGING : LOAD_FSM_IDLE, false);
+            run(i, i == WORKING_POLICY ? LOAD_FSM_WORKING : i == EXPIRED || i == CHARGING ? LOAD_FSM_NEED_CHARGING : LOAD_FSM_IDLE, false);
         }
     }
     mode = SLEEP_TYPE_LIGHT;

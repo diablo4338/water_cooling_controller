@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-#define RUNTIME_CONFIG_VALUES_SIZE 32U
+#define RUNTIME_CONFIG_VALUES_SIZE 37U
 #define RUNTIME_CONFIG_WIRE_SIZE (2U + RUNTIME_CONFIG_VALUES_SIZE)
 #define RUNTIME_CONFIG_RESULT_SIZE 4U
 
@@ -20,7 +20,9 @@ typedef struct {
     uint16_t voltage_max_mv;
     uint32_t idle_timeout_s;
     uint16_t button_delta_deci_c;
-    uint16_t deep_sleep_ms;
+    uint16_t tick_ms;
+    uint32_t sleep_ms;
+    uint8_t prevent_sleep_while_working;
     uint16_t low_voltage_threshold_mv;
     uint16_t buzzer_low_delay_s;
     uint16_t buzzer_button_ms;
@@ -43,6 +45,8 @@ typedef enum {
 
 typedef enum {
     CONFIG_FIELD_SLEEP_TYPE = 17,
+    CONFIG_FIELD_TICK = 18,
+    CONFIG_FIELD_PREVENT_SLEEP = 19,
     CONFIG_FIELD_NONE = 0,
     CONFIG_FIELD_IDLE_CURRENT = 1,
     CONFIG_FIELD_VOLTAGE_MIN = 2,
@@ -69,7 +73,7 @@ typedef struct {
 
 void runtime_config_init(void);
 void runtime_config_get(runtime_config_t *out);
-/* Persist factory defaults and update the active config only after a successful commit. */
+/* Clear stored overrides and update the active config only after a successful commit. */
 esp_err_t runtime_config_reset_defaults(void);
 void runtime_config_encode(uint8_t out[RUNTIME_CONFIG_WIRE_SIZE], uint16_t request_id);
 void runtime_config_result_encode(const runtime_config_result_t *result,

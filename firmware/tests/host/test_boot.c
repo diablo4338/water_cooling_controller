@@ -126,7 +126,8 @@ const buzzer_io_t buzzer_io = {
 
 void trust_store_init(void) {}
 void runtime_config_init(void) {}
-void runtime_config_get(runtime_config_t *config) { *config = (runtime_config_t){0}; }
+static runtime_config_t settings;
+void runtime_config_get(runtime_config_t *config) { *config = settings; }
 void fsm_reset(void) {}
 void nvs_load_or_empty(void) {}
 void ecdh_init(void) {}
@@ -217,6 +218,9 @@ void event_bus_unlock_dispatch(void) {
     if (failure == NONE) {
         /* Supply a baseline for a real rising edge on the next poll. */
         s_retained.load.temperature_count = 5;
+        /* Complete the simulated first conversion before the next cycle. */
+        s_periodic_pending = false;
+        s_cycle_active = false;
         s_next_periodic_us = 0;
     }
 }
@@ -243,7 +247,8 @@ void __wrap_runtime_core_step(runtime_core_t *core, const runtime_event_t *event
 bool action_executor_restoring(void) { return false; }
 size_t action_executor_pending(void) { return 0; }
 bool action_executor_submit(const runtime_command_t *command) {
-    REQUIRE(command->kind != RCMD_LOAD_OUTPUT_OFF);
+    if (command->kind == RCMD_LOAD_OUTPUT_OFF)
+        REQUIRE(settings.prevent_sleep_while_working && s_core.load.state == LOAD_FSM_STOPPING);
     if (command->kind == RCMD_INA_REQUEST && command->context == MEASURE_STARTUP)
         ++startup_samples;
     if (command->kind == RCMD_LOAD_OUTPUT_RESTORE_ON || command->kind == RCMD_LOAD_OUTPUT_ON) {
@@ -300,6 +305,74 @@ static bool run_case(void) {
     return passed;
 }
 
+static void test_cycle_sleep_policy(void) {
+    failure = RESUME_IDLE;
+    locked = true;
+    settings = (runtime_config_t){.tick_ms = 250, .prevent_sleep_while_working = true,
+        .idle_current_ma = 100, .idle_timeout_s = 1, .wheel_min_speed_deci_kmh = 100,
+        .wheel_circumference_mm = 2220};
+    runtime_core_init(&s_core, NULL, NULL, NULL, true, false, 0, false, false, 0);
+    REQUIRE(buzzer_fsm_init(&s_core.buzzer, &buzzer_io));
+    s_reed_pin_ready = true;
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(s_cycle_active && s_periodic_pending && !sleep_request_get());
+    runtime_event_t e = runtime_event_make(RTEVT_INA_SAMPLE_OK, clock_us);
+    e.context = MEASURE_PERIODIC;
+    e.request_id = s_periodic_request_id;
+    e.voltage_v = 8;
+    e.current_ma = 200;
+    process_event_locked(&e);
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(!s_cycle_active && !sleep_request_get());
+    REQUIRE(s_next_periodic_us == clock_us + 250000);
+    clock_us = s_next_periodic_us - 1;
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(!s_periodic_pending);
+    ++clock_us;
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(s_periodic_pending);
+    e.current_ma = 25;
+    e.request_id = s_periodic_request_id;
+    e.timestamp_us = clock_us;
+    process_event_locked(&e);
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(s_reed_detector.active && !sleep_request_get());
+    clock_us = s_reed_detector.deadline_us;
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(s_core.load.wheel_stopped && !sleep_request_get());
+    clock_us = s_next_periodic_us;
+    scheduler_locked(clock_us, clock_us);
+    e.request_id = s_periodic_request_id;
+    e.timestamp_us = clock_us;
+    process_event_locked(&e);
+    REQUIRE(s_core.load.state == LOAD_FSM_STOPPING && s_core.shutdown.request_id);
+    runtime_event_t off = runtime_event_make(RTEVT_LOAD_GPIO_APPLIED, clock_us);
+    off.operation_id = s_core.load.operation_id + 1;
+    off.bool_value = false;
+    process_event_locked(&off);
+    power_snapshot_t snapshot;
+    load_runtime_get_power_snapshot(&snapshot);
+    REQUIRE(s_core.load.state == LOAD_FSM_STOPPING && !power_manager_can_sleep(&snapshot));
+    off.operation_id = s_core.load.operation_id;
+    process_event_locked(&off);
+    load_runtime_get_power_snapshot(&snapshot);
+    REQUIRE(s_core.load.state == LOAD_FSM_IDLE && !power_manager_can_sleep(&snapshot));
+    e.operation_id = off.operation_id;
+    e.context = MEASURE_SHUTDOWN;
+    e.request_id = s_core.shutdown.request_id;
+    e.timestamp_us = clock_us;
+    process_event_locked(&e);
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(s_reed_detector.active && !sleep_request_get());
+    clock_us = s_reed_detector.deadline_us;
+    scheduler_locked(clock_us, clock_us);
+    REQUIRE(!s_reed_detector.active && sleep_request_get());
+    sleep_request_set(false);
+    s_reed_pin_ready = false;
+    settings = (runtime_config_t){0};
+    clock_us = 1;
+}
+
 static void test_charge_dispatch(void) {
     failure = RESUME_IDLE;
     locked = true;
@@ -330,7 +403,7 @@ static void test_charge_dispatch(void) {
     s_periodic_pending = true;
     s_periodic_request_id = 3;
     s_periodic_deadline_us = clock_us + INA_MEASURE_TIMEOUT_US;
-    s_next_periodic_us = s_next_sleep_us = INT64_MAX;
+    s_next_periodic_us = INT64_MAX;
     clock_us = s_periodic_deadline_us;
     scheduler_locked(clock_us, clock_us);
     REQUIRE(!s_periodic_pending && s_core.ble.state == BLE_FSM_STOPPING);
@@ -410,6 +483,8 @@ int main(void) {
             ++cases;
         }
     }
+    test_cycle_sleep_policy();
+    ++cases;
     test_charge_dispatch();
     test_sw2(100000);
     test_sw2(4999999);

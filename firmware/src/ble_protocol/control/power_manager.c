@@ -3,6 +3,7 @@
 const char *power_manager_block_reason_name(power_sleep_block_reason_t reason) {
     switch (reason) {
         case POWER_SLEEP_ALLOWED: return "allowed";
+        case POWER_BLOCK_WORKING: return "working";
         case POWER_BLOCK_BLE: return "ble_active";
         case POWER_BLOCK_LOAD_TRANSITION: return "load_transition";
         case POWER_BLOCK_LOAD_ERROR: return "load_error";
@@ -38,8 +39,8 @@ power_sleep_block_reason_t power_manager_sleep_block_reason(
     if (snapshot->action_pending) return POWER_BLOCK_ACTION;
     if (snapshot->event_pending) return POWER_BLOCK_EVENT;
     if (snapshot->critical_pending) return POWER_BLOCK_CRITICAL;
-    /* LOAD_FSM_WORKING is deliberately sleepable; the output is held by RTC
-     * GPIO hold and restored on the next wake. */
+    if (snapshot->prevent_sleep_while_working && snapshot->load_state == LOAD_FSM_WORKING)
+        return POWER_BLOCK_WORKING;
     return POWER_SLEEP_ALLOWED;
 }
 

@@ -9,6 +9,7 @@
 
 typedef enum {
     POWER_SLEEP_ALLOWED = 0,
+    POWER_BLOCK_WORKING,
     POWER_BLOCK_BLE,
     POWER_BLOCK_LOAD_TRANSITION,
     POWER_BLOCK_LOAD_ERROR,
@@ -24,6 +25,7 @@ typedef enum {
 typedef struct {
     ble_fsm_state_t ble_state;
     load_fsm_state_t load_state;
+    bool prevent_sleep_while_working;
     buzzer_fsm_state_t buzzer_state;
     bool charging_sleepable;
     bool action_pending;

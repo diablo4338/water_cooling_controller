@@ -45,7 +45,7 @@ TEST_CASE("global reset persists factory runtime config", "[config]") {
     TEST_ASSERT_EQUAL(8400, config.voltage_max_mv);
     TEST_ASSERT_EQUAL(20, config.button_delta_deci_c);
     TEST_ASSERT_EQUAL(300, config.idle_timeout_s);
-    TEST_ASSERT_EQUAL(5000, config.deep_sleep_ms);
+    TEST_ASSERT_EQUAL(5000, config.sleep_ms);
     TEST_ASSERT_EQUAL(7000, config.low_voltage_threshold_mv);
     TEST_ASSERT_EQUAL(10, config.buzzer_low_delay_s);
     TEST_ASSERT_EQUAL(500, config.buzzer_button_ms);
@@ -63,7 +63,7 @@ TEST_CASE("global reset persists factory runtime config", "[config]") {
     TEST_ASSERT_EQUAL(8400, config.voltage_max_mv);
     TEST_ASSERT_EQUAL(20, config.button_delta_deci_c);
     TEST_ASSERT_EQUAL(300, config.idle_timeout_s);
-    TEST_ASSERT_EQUAL(5000, config.deep_sleep_ms);
+    TEST_ASSERT_EQUAL(5000, config.sleep_ms);
     TEST_ASSERT_EQUAL(7000, config.low_voltage_threshold_mv);
     TEST_ASSERT_EQUAL(10, config.buzzer_low_delay_s);
     TEST_ASSERT_EQUAL(500, config.buzzer_button_ms);
@@ -72,7 +72,7 @@ TEST_CASE("global reset persists factory runtime config", "[config]") {
     TEST_ASSERT_EQUAL(1, config.buzzer_enabled);
 }
 
-TEST_CASE("wrong NVS size uses defaults until the next save", "[config]") {
+TEST_CASE("unrecognized NVS record uses defaults until the next save", "[config]") {
     TEST_ASSERT_EQUAL(ESP_OK, runtime_config_reset_defaults());
     uint8_t packet[RUNTIME_CONFIG_WIRE_SIZE + 1] = {7};
     runtime_config_encode(packet + 1, 0);

@@ -13,6 +13,7 @@ set(SRCS
     "control/runtime_core.c"
     "control/runtime_events.c"
     "control/runtime_config.c"
+    "control/settings_store.c"
     "control/reed_detector.c"
     "hw/load_output.c"
     "hw/ntc.c"

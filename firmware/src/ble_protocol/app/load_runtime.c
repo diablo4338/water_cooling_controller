@@ -44,7 +44,6 @@
 #define RETAINED_MAGIC 0x4C4F410CU
 #define PERIODIC_INTERVAL_US (1000LL * 1000LL)
 #define DEADLINE_CHECK_INTERVAL_US (10LL * 1000LL)
-#define SLEEP_CHECK_INTERVAL_US (250LL * 1000LL)
 #define BOOT_MEASUREMENT_TIMEOUT_US (10LL * 1000LL * 1000LL)
 #define DISPATCH_RECEIVE_TIMEOUT_MS 10U
 #define DISPATCH_LOCK_TIMEOUT_MS 100U
@@ -59,7 +58,7 @@ typedef struct {
     int64_t charging_phase_us;
     int64_t charging_end_us;
     int64_t next_periodic_us;
-    int64_t next_reed_probe_us;
+    int64_t reserved_reed_us; /* Preserve RTC layout across firmware updates. */
     bool charging_low_pending;
     int64_t charging_low_since_us;
     bool buzzer_low_pending;
@@ -119,11 +118,11 @@ static void sleep_request_set(bool requested) {
     s_sleep_requested = requested;
     portEXIT_CRITICAL(&s_sleep_request_mux);
 }
-static int64_t s_next_reed_probe_us;
+static bool s_cycle_active;
+static int64_t s_next_metrics_us;
 static bool s_reed_pin_ready;
 static int64_t s_next_periodic_us;
 static int64_t s_next_deadline_us;
-static int64_t s_next_sleep_us;
 static int64_t s_next_reed_deadline_check_us;
 
 static int64_t wall_time_us(void) {
@@ -276,7 +275,6 @@ static void update_retained_from_core(void) {
         s_retained.charging_end_us = s_core.load.charging_end_us;
     }
     s_retained.next_periodic_us = s_next_periodic_us;
-    s_retained.next_reed_probe_us = s_next_reed_probe_us;
     s_retained.load.low_current_pending = s_core.load.low_current_pending;
     s_retained.load.low_current_since_us = s_core.load.low_current_since_us;
 
@@ -304,24 +302,21 @@ static void log_transitions(load_fsm_state_t previous_load,
 
 static void process_event_locked(const runtime_event_t *event);
 
-static void maybe_start_reed_probe_locked(int64_t wall_now_us) {
+static void maybe_start_reed_probe_locked(void) {
     bool needed = s_core.load.state == LOAD_FSM_IDLE ||
                   s_core.load.state == LOAD_FSM_NEED_CHARGING ||
                   (s_core.load.state == LOAD_FSM_WORKING &&
                    (s_core.load.low_voltage_current_pending ||
                     s_core.load.low_current_pending));
-    if (!s_reed_pin_ready || !needed || s_reed_detector.active ||
-        wall_now_us < s_next_reed_probe_us) return;
+    if (!s_reed_pin_ready || !needed || s_reed_detector.active || s_reed_detector.attempted) return;
     runtime_config_t config;
     runtime_config_get(&config);
-    s_reed_detector.attempted = false;
     if (reed_detector_start(&s_reed_detector, false,
                             config.wheel_min_speed_deci_kmh,
                             config.wheel_circumference_mm,
                             esp_timer_get_time())) {
         reed_irq_set_enabled(true, s_reed_detector.generation);
     }
-    s_next_reed_probe_us = wall_now_us + (int64_t)config.deep_sleep_ms * 1000LL;
 }
 
 static void apply_commands_locked(const runtime_command_list_t *commands,
@@ -540,6 +535,31 @@ static void thermal_press_locked(int64_t now_us) {
     process_event_locked(&event);
 }
 
+static void sample_and_publish_locked(int64_t now_us) {
+    if (!s_periodic_pending) {
+        runtime_command_t request = runtime_command_make(RCMD_INA_REQUEST, 0);
+        request.request_id = runtime_event_next_id();
+        request.context = MEASURE_PERIODIC;
+        s_periodic_pending = true;
+        s_periodic_deadline_us = esp_timer_get_time() + INA_MEASURE_TIMEOUT_US;
+        s_periodic_request_id = request.request_id;
+        if (!action_executor_submit(&request)) {
+            ESP_LOGW(TAG, "periodic INA request not submitted");
+            runtime_event_t failed = runtime_event_make(
+                RTEVT_INA_SAMPLE_FAILED, now_us);
+            failed.request_id = request.request_id;
+            failed.context = MEASURE_PERIODIC;
+            failed.error = RUNTIME_ERROR_ACTION_REJECTED;
+            process_event_locked(&failed);
+        }
+    }
+
+    if (now_us >= s_next_metrics_us) {
+        s_next_metrics_us = now_us + PERIODIC_INTERVAL_US;
+        gap_publish_metrics();
+    }
+}
+
 static void periodic_cycle_locked(int64_t now_us) {
     runtime_config_t config;
     runtime_config_get(&config);
@@ -564,25 +584,7 @@ static void periodic_cycle_locked(int64_t now_us) {
 
     if (pressed) thermal_press_locked(now_us);
 
-    if (!s_periodic_pending) {
-        runtime_command_t request = runtime_command_make(RCMD_INA_REQUEST, 0);
-        request.request_id = runtime_event_next_id();
-        request.context = MEASURE_PERIODIC;
-        s_periodic_pending = true;
-        s_periodic_deadline_us = esp_timer_get_time() + INA_MEASURE_TIMEOUT_US;
-        s_periodic_request_id = request.request_id;
-        if (!action_executor_submit(&request)) {
-            ESP_LOGW(TAG, "periodic INA request not submitted");
-            runtime_event_t failed = runtime_event_make(
-                RTEVT_INA_SAMPLE_FAILED, now_us);
-            failed.request_id = request.request_id;
-            failed.context = MEASURE_PERIODIC;
-            failed.error = RUNTIME_ERROR_ACTION_REJECTED;
-            process_event_locked(&failed);
-        }
-    }
-
-    gap_publish_metrics();
+    sample_and_publish_locked(now_us);
 }
 
 static void maybe_request_sleep_locked(int64_t now_us) {
@@ -623,13 +625,9 @@ static void scheduler_locked(int64_t wall_now_us, int64_t monotonic_now_us) {
         failed.error = ESP_ERR_TIMEOUT;
         process_event_locked(&failed);
     }
-    if (wall_now_us >= s_next_periodic_us) {
-        runtime_config_t config;
-        runtime_config_get(&config);
-        int64_t interval_us = s_core.load.state == LOAD_FSM_NEED_CHARGING &&
-                              s_core.charging_monitor.state == CHARGING_MONITOR_IDLE
-            ? (int64_t)config.deep_sleep_ms * 1000LL : PERIODIC_INTERVAL_US;
-        s_next_periodic_us = wall_now_us + interval_us;
+    if (!s_cycle_active && !sleep_request_get() && wall_now_us >= s_next_periodic_us) {
+        s_cycle_active = true;
+        s_reed_detector.attempted = false;
         periodic_cycle_locked(wall_now_us);
     }
 
@@ -660,10 +658,26 @@ static void scheduler_locked(int64_t wall_now_us, int64_t monotonic_now_us) {
         }
     }
 
-    maybe_start_reed_probe_locked(wall_now_us);
+    // Finish the current sample and at most one wheel observation before
+    // deciding on sleep. Dispatch events and deadlines throughout the wait.
+    if (s_cycle_active) {
+        if (s_periodic_pending) return;
+        maybe_start_reed_probe_locked();
+        if (s_reed_detector.active) {
+            // A slow wheel observation can exceed the charging monitor's
+            // freshness window. Service INA and BLE without restarting the cycle.
+            if (wall_now_us >= s_next_metrics_us) sample_and_publish_locked(wall_now_us);
+            return;
+        }
 
-    if (wall_now_us >= s_next_sleep_us) {
-        s_next_sleep_us = wall_now_us + SLEEP_CHECK_INTERVAL_US;
+        runtime_config_t config;
+        runtime_config_get(&config);
+        s_cycle_active = false;
+        s_next_periodic_us = wall_now_us + (int64_t)config.tick_ms * 1000LL;
+        maybe_request_sleep_locked(wall_now_us);
+    } else if (s_core.load.state == LOAD_FSM_NEED_CHARGING &&
+               load_fsm_charging_sleepable(&s_core.load)) {
+        // A blink deadline can wake us before the next complete cycle.
         maybe_request_sleep_locked(wall_now_us);
     }
 }
@@ -796,7 +810,8 @@ void load_runtime_init(void) {
         restored_working = recovered;
     }
     s_reed_pin_ready = reed_pin_ready;
-    s_next_reed_probe_us = restored_charging ? s_retained.next_reed_probe_us : 0;
+    s_cycle_active = false;
+    s_next_metrics_us = 0;
 
     reed_detector_stop(&s_reed_detector);
     reed_irq_set_enabled(false, s_reed_detector.generation);
@@ -815,7 +830,6 @@ void load_runtime_init(void) {
     s_boot_started_us = wall_time_us();
     s_next_periodic_us = restored_charging ? s_retained.next_periodic_us : 0;
     s_next_deadline_us = 0;
-    s_next_sleep_us = 0;
     s_next_reed_deadline_check_us =
         s_reed_detector.active ? esp_timer_get_time() : 0;
     s_reed_publication_fault = false;
@@ -881,6 +895,9 @@ void load_runtime_get_power_snapshot(power_snapshot_t *out) {
 
     out->ble_state = s_core.ble.state;
     out->load_state = s_core.load.state;
+    runtime_config_t config;
+    runtime_config_get(&config);
+    out->prevent_sleep_while_working = config.prevent_sleep_while_working;
     out->buzzer_state = buzzer_fsm_state(&s_core.buzzer);
     out->charging_detection_pending =
         s_core.charging_monitor.state == CHARGING_MONITOR_CONFIRMING;
@@ -897,7 +914,7 @@ void load_runtime_get_power_snapshot(power_snapshot_t *out) {
                                   s_reed_publication_pending;
 }
 
-static int64_t sleep_wake_time_us(int64_t now_us, uint16_t interval_ms) {
+static int64_t sleep_wake_time_us(int64_t now_us, uint32_t interval_ms) {
     int64_t wake_us = now_us + (int64_t)interval_ms * 1000LL;
     if (s_core.load.state == LOAD_FSM_NEED_CHARGING && s_next_periodic_us < wake_us) {
         wake_us = s_next_periodic_us;
@@ -984,19 +1001,9 @@ bool load_runtime_prepare_sleep(void) {
         return false;
     }
 
-    if (s_core.ble.state != BLE_FSM_OFF ||
-        s_core.charging_monitor.state == CHARGING_MONITOR_CONFIRMING ||
-        s_core.load.state == LOAD_FSM_STARTING ||
-        s_core.load.state == LOAD_FSM_STOPPING ||
-        s_core.load.state == LOAD_FSM_ERROR ||
-        (s_core.load.state == LOAD_FSM_NEED_CHARGING &&
-         !load_fsm_charging_sleepable(&s_core.load)) ||
-        s_periodic_pending || s_core.startup.request_id || s_core.shutdown.request_id ||
-        s_reed_detector.active || s_reed_publication_pending ||
-        s_reed_publication_fault ||
-        buzzer_fsm_state(&s_core.buzzer) != BUZZER_FSM_IDLE ||
-        event_bus_pending() != 0 || action_executor_pending() != 0 ||
-        event_bus_sleep_abort_requested()) {
+    power_snapshot_t snapshot;
+    load_runtime_get_power_snapshot(&snapshot);
+    if (!power_manager_can_sleep(&snapshot) || event_bus_sleep_abort_requested()) {
         ESP_LOGW(TAG, "sleep aborted: runtime state changed");
         return false;
     }
@@ -1004,7 +1011,7 @@ bool load_runtime_prepare_sleep(void) {
     runtime_config_t config;
     runtime_config_get(&config);
     int64_t now_us = wall_time_us();
-    if (sleep_wake_time_us(now_us, config.deep_sleep_ms) <= now_us) return false;
+    if (sleep_wake_time_us(now_us, config.sleep_ms) <= now_us) return false;
 
     /* The executor serializes this with all samples under the sleep gate. */
     esp_err_t err = ina226_shutdown();
@@ -1013,7 +1020,7 @@ bool load_runtime_prepare_sleep(void) {
     }
     if (sleep_cancelled()) return false;
     now_us = wall_time_us();
-    int64_t wake_us = sleep_wake_time_us(now_us, config.deep_sleep_ms);
+    int64_t wake_us = sleep_wake_time_us(now_us, config.sleep_ms);
     if (wake_us <= now_us) return false; /* Dispatch overdue work first. */
     update_retained_from_core();
     uint64_t sleep_us = (uint64_t)(wake_us - now_us);
@@ -1029,6 +1036,8 @@ bool load_runtime_prepare_sleep(void) {
         sleep_op("aux_outputs_hold", aux_outputs_hold()) && !sleep_cancelled()) {
         if (config.sleep_type == SLEEP_TYPE_LIGHT) {
             woke = light_sleep_until(wake_us);
+            if (woke && s_core.load.state != LOAD_FSM_NEED_CHARGING)
+                s_next_periodic_us = 0;
         } else {
             ESP_LOGI(TAG, "entering deep sleep for %u ms", (unsigned)(sleep_us / 1000ULL));
             esp_deep_sleep_start();

@@ -49,13 +49,16 @@ and RTC continuation are described in [Charging and sleep](../firmware/docs/arch
 The temperature delta and other runtime settings are stored in NVS and configured
 over BLE. The delta defaults to 2 °C and is encoded in 0.1 °C steps.
 The battery display and runtime estimate use a factory voltage range of 6.6–8.4 V.
-The client checks that values are numeric and fit their BLE fields. The firmware
-checks the wire format, the buzzer's boolean flag, and that the upper battery
-bound is strictly above the lower one. No other semantic ranges are imposed.
-The BLE configuration format is version 6 (34 bytes); the client negotiates an
-MTU large enough to read and write it. Only this exact version and length are
-accepted. Stored configurations in any other format are ignored and factory
-defaults are used. No settings migration is performed.
+The firmware validates packet length, field ranges and voltage ordering
+before saving the complete configuration. An invalid BLE write leaves the
+active configuration unchanged.
+The 39-byte BLE configuration requires an ATT MTU of at least 42.
+[NVS settings](client_configuration_changes.md#persistent-settings) use
+permanent field IDs independent of BLE offsets. The delay between completed
+cycles defaults to 250 ms.
+With prevent_sleep_while_working enabled, both sleep modes are blocked
+in WORKING. Low current and confirmed wheel stop still drive shutdown.
+Only a confirmed OFF allows IDLE, where other sleep blockers still apply.
 The buzzer threshold (default 7 V, 0 disables voltage alerts), low-voltage delay
 (10 s), the three signal durations (0.5 / 1 / 1.5 s), and global buzzer enable
 can be changed over BLE. Once the controller confirms disabling the buzzer, the

@@ -645,6 +645,9 @@ static void test_restored_working_sleepable(void) {
     };
     CHECK_INT(power_manager_sleep_block_reason(&snapshot), POWER_SLEEP_ALLOWED);
 
+    snapshot.prevent_sleep_while_working = true;
+    CHECK_INT(power_manager_sleep_block_reason(&snapshot), POWER_BLOCK_WORKING);
+
     /* After wake a press can beep and open BLE without toggling the output. */
     step(&core, &mock, thermal_press_event(6.5f, 1000000), 1000000);
     CHECK_INT(core.load.state, LOAD_FSM_WORKING);

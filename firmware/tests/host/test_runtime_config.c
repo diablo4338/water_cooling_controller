@@ -3,10 +3,12 @@
 
 #include "nvs.h"
 #include "runtime_config.h"
+#include "settings_store.h"
 
-static uint8_t stored_blob[64];
+static uint8_t stored_blob[2048];
 static size_t stored_length;
 static int failures;
+static int fail_commit;
 
 #define CHECK(condition)                                                       \
     do {                                                                       \
@@ -17,7 +19,7 @@ static int failures;
     } while (0)
 
 esp_err_t nvs_open(const char *namespace_name, int mode, nvs_handle_t *handle) {
-    (void)namespace_name;
+    CHECK(strcmp(namespace_name, "runtime_cfg") == 0);
     if (!handle || (mode == NVS_READONLY && stored_length == 0)) return ESP_FAIL;
     *handle = 1;
     return ESP_OK;
@@ -25,8 +27,9 @@ esp_err_t nvs_open(const char *namespace_name, int mode, nvs_handle_t *handle) {
 
 esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *out_value,
                        size_t *length) {
-    (void)key;
-    if (handle != 1 || !length || stored_length == 0) return ESP_FAIL;
+    CHECK(strcmp(key, "values") == 0);
+    if (handle != 1 || !length) return ESP_FAIL;
+    if (!stored_length) return ESP_ERR_NVS_NOT_FOUND;
     if (*length < stored_length) {
         *length = stored_length;
         return ESP_FAIL;
@@ -38,15 +41,22 @@ esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *out_value,
 
 esp_err_t nvs_set_blob(nvs_handle_t handle, const char *key,
                        const void *value, size_t length) {
-    (void)key;
+    CHECK(strcmp(key, "values") == 0);
     if (handle != 1 || !value || length > sizeof(stored_blob)) return ESP_FAIL;
     memcpy(stored_blob, value, length);
     stored_length = length;
     return ESP_OK;
 }
 
+esp_err_t nvs_erase_key(nvs_handle_t handle, const char *key) {
+    CHECK(handle == 1 && strcmp(key, "values") == 0);
+    if (!stored_length) return ESP_ERR_NVS_NOT_FOUND;
+    stored_length = 0;
+    return ESP_OK;
+}
+
 esp_err_t nvs_commit(nvs_handle_t handle) {
-    return handle == 1 ? ESP_OK : ESP_FAIL;
+    return handle == 1 && !fail_commit ? ESP_OK : ESP_FAIL;
 }
 
 void nvs_close(nvs_handle_t handle) {
@@ -66,11 +76,11 @@ static void test_round_trip_and_ranges(void) {
     CHECK(runtime_config_reset_defaults() == ESP_OK);
     uint8_t wire[RUNTIME_CONFIG_WIRE_SIZE];
     runtime_config_encode(wire, 0x1234);
-    CHECK(sizeof(wire) == 34U);
+    CHECK(sizeof(wire) == 39U);
     CHECK(wire[0] == 0x34U && wire[1] == 0x12U);
     const uint8_t expected[] = {
-        0x34, 0x12, 0x64, 0, 0xc8, 0x19, 0xd0, 0x20, 0x2c, 1, 0, 0, 0x14, 0, 0x88, 0x13,
-        0x58, 0x1b, 10, 0, 0xf4, 1, 0xe8, 3, 0xdc, 5, 1, 0xc8, 0, 100, 0, 0xac, 8, 0,
+        0x34, 0x12, 0x64, 0, 0xc8, 0x19, 0xd0, 0x20, 0x2c, 1, 0, 0, 0x14, 0, 250, 0,
+        0x58, 0x1b, 10, 0, 0xf4, 1, 0xe8, 3, 0xdc, 5, 1, 0xc8, 0, 100, 0, 0xac, 8, 0, 0x88, 0x13, 0, 0, 0,
     };
     CHECK(sizeof(expected) == sizeof(wire) && !memcmp(wire, expected, sizeof(expected)));
     CHECK(read_u16(wire, 27) == 200U);
@@ -112,36 +122,68 @@ static void test_only_current_format_is_accepted(void) {
     memcpy(oversized, wire, sizeof(wire));
     runtime_config_apply_wire(oversized, sizeof(oversized), &result);
     CHECK(result.status == CONFIG_STATUS_FORMAT);
-    CHECK(stored_length == 32 && read_u16(stored_blob, 0) == 100);
+    CHECK(stored_length == 0);
     runtime_config_apply_wire(wire, sizeof(wire), &result);
     CHECK(result.status == CONFIG_STATUS_OK);
     runtime_config_init();
     runtime_config_t config;
     runtime_config_get(&config);
     CHECK(config.idle_current_ma == 77);
-    CHECK(stored_length == 32 && !memcmp(stored_blob, wire + 2, stored_length));
-    memmove(stored_blob + 3, stored_blob, stored_length);
-    stored_blob[0] = 7;
-    stored_blob[1] = stored_blob[2] = 0;
-    stored_length += 3;
-    uint8_t previous[35];
-    memcpy(previous, stored_blob, sizeof(previous));
-    runtime_config_init();
-    runtime_config_get(&config);
-    CHECK(config.idle_current_ma == 100);
-    CHECK(stored_length == sizeof(previous) && !memcmp(stored_blob, previous, sizeof(previous)));
+    fail_commit = 1;
     write_u16(wire, 2, 88);
     runtime_config_apply_wire(wire, sizeof(wire), &result);
+    CHECK(result.status == CONFIG_STATUS_FLASH);
+    runtime_config_get(&config);
+    CHECK(config.idle_current_ma == 77);
+    CHECK(runtime_config_reset_defaults() != ESP_OK);
+    runtime_config_get(&config);
+    CHECK(config.idle_current_ma == 77);
+    fail_commit = 0;
+    CHECK(runtime_config_reset_defaults() == ESP_OK);
+}
+
+static void test_independent_settings(void) {
+    CHECK(runtime_config_reset_defaults() == ESP_OK);
+    // Hand-built fixture pins the persistent IDs independently of BLE offsets.
+    const uint8_t fixture[] = {
+        'C','F','G',0,
+        13, 0,0,0,0,       // sound off
+        231, 1,2,3,4,      // unknown to this build
+        18, 1,0,0,0,       // invalid tick
+        1, 77,0,0,0,       // idle current
+        17, 1,0,0,0,       // light sleep
+        2, 0x28,0x23,0,0,  // 9000 mV > default maximum
+        10, 0,0,1,0,       // exceeds uint16 before conversion
+    };
+    stored_length = sizeof(fixture);
+    memcpy(stored_blob, fixture, stored_length);
+    runtime_config_init();
+    runtime_config_t config;
+    runtime_config_get(&config);
+    CHECK(config.idle_current_ma == 77 && !config.buzzer_enabled);
+    CHECK(config.tick_ms == 250 && config.sleep_ms == 5000 && config.buzzer_button_ms == 500);
+    CHECK(config.voltage_min_mv == 6600 && config.voltage_max_mv == 8400);
+    CHECK(config.sleep_type == SLEEP_TYPE_LIGHT && !config.prevent_sleep_while_working);
+    CHECK(stored_length == sizeof(fixture) && !memcmp(stored_blob, fixture, stored_length));
+
+    uint8_t wire[RUNTIME_CONFIG_WIRE_SIZE];
+    runtime_config_encode(wire, 42);
+    runtime_config_result_t result;
+    runtime_config_apply_wire(wire, sizeof(wire), &result);
     CHECK(result.status == CONFIG_STATUS_OK);
+    stored_setting_t unknown = {231, 0};
+    CHECK(settings_store_read(&unknown, 1) == ESP_OK && unknown.value == 0x04030201);
     runtime_config_init();
     runtime_config_get(&config);
-    CHECK(config.idle_current_ma == 88);
-    CHECK(stored_length == 32 && !memcmp(stored_blob, wire + 2, stored_length));
+    CHECK(config.idle_current_ma == 77 && !config.buzzer_enabled);
     stored_length--;
     runtime_config_init();
     runtime_config_get(&config);
     CHECK(config.idle_current_ma == 100);
-    CHECK(runtime_config_reset_defaults() == ESP_OK);
+    CHECK(runtime_config_reset_defaults() == ESP_OK && !stored_length);
+    runtime_config_init();
+    runtime_config_get(&config);
+    CHECK(config.buzzer_enabled && config.idle_current_ma == 100);
 }
 
 static void test_circumference_boundaries(void) {
@@ -157,7 +199,39 @@ static void test_circumference_boundaries(void) {
     CHECK(runtime_config_reset_defaults() == ESP_OK);
 }
 
+static void test_sleep_settings(void) {
+    CHECK(runtime_config_reset_defaults() == ESP_OK);
+    runtime_config_t config;
+    uint8_t wire[RUNTIME_CONFIG_WIRE_SIZE];
+    runtime_config_encode(wire, 1);
+    runtime_config_result_t result;
+    wire[26] = 0;
+    write_u16(wire, 14, 500);
+    write_u16(wire, 34, 14400000U & 0xffffU);
+    write_u16(wire, 36, 14400000U >> 16);
+    wire[38] = 1;
+    runtime_config_apply_wire(wire, sizeof(wire), &result);
+    CHECK(result.status == CONFIG_STATUS_OK);
+    runtime_config_init();
+    runtime_config_get(&config);
+    CHECK(config.tick_ms == 500 && config.sleep_ms == 14400000U);
+    CHECK(config.prevent_sleep_while_working && !config.buzzer_enabled);
+    wire[38] = 2;
+    runtime_config_apply_wire(wire, sizeof(wire), &result);
+    CHECK(result.status == CONFIG_STATUS_RANGE && result.field == CONFIG_FIELD_PREVENT_SLEEP);
+    wire[38] = 1;
+    write_u16(wire, 14, 249);
+    runtime_config_apply_wire(wire, sizeof(wire), &result);
+    CHECK(result.status == CONFIG_STATUS_RANGE && result.field == CONFIG_FIELD_TICK);
+    write_u16(wire, 14, 1000);
+    wire[37] = 255;
+    runtime_config_apply_wire(wire, sizeof(wire), &result);
+    CHECK(result.status == CONFIG_STATUS_RANGE && result.field == CONFIG_FIELD_DEEP_SLEEP);
+}
+
 int main(void) {
+    test_independent_settings();
+    test_sleep_settings();
     test_round_trip_and_ranges();
     test_only_current_format_is_accepted();
     test_circumference_boundaries();
