@@ -53,7 +53,16 @@ esp_reset_reason_t esp_reset_reason(void) {
     if (failure == PANIC_RECOVER || failure == PANIC_FAIL) return ESP_RST_PANIC;
     return ESP_RST_POWERON;
 }
-esp_err_t nvs_flash_init(void) { return failure == NVS ? ESP_FAIL : ESP_OK; }
+static unsigned preloaded, outputs, released;
+esp_err_t nvs_flash_init(void) {
+    REQUIRE(released == ((1U << 7) | (1U << 2)));
+    return failure == NVS ? ESP_FAIL : ESP_OK;
+}
+esp_err_t gpio_hold_dis(gpio_num_t pin) {
+    REQUIRE(outputs & (1U << pin));
+    released |= 1U << pin;
+    return ESP_OK;
+}
 esp_err_t shared_i2c_bus_init(void) { return failure == I2C ? ESP_FAIL : ESP_OK; }
 esp_err_t load_output_restore(bool enabled) {
     REQUIRE(failure >= RESUME_IDLE && failure <= RESUME_IDLE_FAIL);
@@ -66,6 +75,11 @@ esp_err_t load_output_restore(bool enabled) {
 esp_err_t load_output_set(bool enabled) { _exit(7); }
 
 esp_err_t gpio_config(const gpio_config_t *config) {
+    REQUIRE(!(config->pin_bit_mask & ((1U << 1) | (1U << 4))));
+    if (config->mode == GPIO_MODE_OUTPUT) {
+        REQUIRE((preloaded & config->pin_bit_mask) == config->pin_bit_mask);
+        outputs |= config->pin_bit_mask;
+    }
     if (failure == LED_CONFIG && config->pin_bit_mask == (1ULL << GPIO_NUM_8))
         return ESP_FAIL;
     if (failure == BUTTON_CONFIG && config->pin_bit_mask == (1ULL << GPIO_NUM_3))
@@ -74,6 +88,9 @@ esp_err_t gpio_config(const gpio_config_t *config) {
 }
 
 esp_err_t gpio_set_level(gpio_num_t pin, int level) {
+    REQUIRE(pin != 1 && pin != 4);
+    if (pin != BUTTON_LED_GPIO) REQUIRE(level == (pin == GPIO_NUM_2));
+    preloaded |= 1U << pin;
     if (pin == BUTTON_LED_GPIO) led = !level;
     return failure == LED_LEVEL && pin == GPIO_NUM_8 ? ESP_FAIL : ESP_OK;
 }

@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 
 #include "app_tasks.h"
+#include "aux_outputs.h"
 #include "boot_check.h"
 #include "ecdh.h"
 #include "gap.h"
@@ -50,6 +51,7 @@ static void create_runtime_timers(void) {
 }
 
 void app_main(void) {
+    require_boot_ok(aux_outputs_init(), "idle board outputs");
     esp_reset_reason_t reset = esp_reset_reason();
     if (reset != ESP_RST_DEEPSLEEP && reset != ESP_RST_POWERON) {
         ESP_LOGW("runtime", "Boot reset_reason=%d", (int)reset);

@@ -80,6 +80,22 @@ GPIO10 uses per-pin hold and deep-sleep hold. On wake, the driver restores
 the output latch and direction before releasing hold. This follows the [ESP32-C3 GPIO hold requirements](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32c3/api-reference/peripherals/gpio.html).
 Retention covers deep sleep, not loss of power.
 
+| GPIO | Boot and sleep behavior |
+| --- | --- |
+| 0 | ADC1 channel 0 configured on the first NTC read |
+| 1, 4 | Battery ADC circuit unused. Firmware leaves both pins unconfigured and reads voltage from INA226 |
+| 2 | Held HIGH, driven LOW only for NTC measurements |
+| 3, 18 | Pulled-up SW2 and reed inputs. Only SW2 requests GPIO wake from light sleep |
+| 5, 6 | INA226 SDA and SCL with external pull-ups. Leave the bus released between transfers |
+| 7 | Buzzer LOW before NVS initialization and held LOW during sleep |
+| 8 | Active-low LED held at the last button indication, restored from RTC history |
+| 9, 19, 20, 21 | BOOT strap, unconnected pad and UART0 RX/TX respectively. No application hold |
+
+Sleep preparation requires an idle buzzer. Both sleep modes latch GPIO2,
+7 and 8 individually alongside GPIO10. A cancelled sleep or light sleep return
+releases these holds even after partial setup. On deep sleep wake the firmware
+preloads each output before releasing its individual hold.
+
 INA uses a fresh triggered shunt/bus conversion and polls the conversion-ready
 flag with a bounded timeout, following the [INA226 datasheet](https://www.ti.com/lit/ds/symlink/ina226.pdf).
 The NTC driver averages eight calibrated ADC readings and accounts for R29 in parallel with the sensor.

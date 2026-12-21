@@ -19,6 +19,7 @@
 #include "shared_i2c_bus.h"
 #include "buzzer_fsm.h"
 #include "buzzer_init.h"
+#include "aux_outputs.h"
 #include "boot_check.h"
 #include "connect_window.h"
 #include "event_bus.h"
@@ -709,6 +710,7 @@ void load_runtime_init(void) {
                     "button LED level");
 
     require_boot_ok(gpio_config(&led), "button LED configuration");
+    require_boot_ok(gpio_hold_dis(BUTTON_LED_GPIO), "button LED release");
 
     bool reed_pin_ready =
         GPIO_IS_VALID_GPIO(BOARD_REED_SWITCH_GPIO) &&
@@ -1023,7 +1025,8 @@ bool load_runtime_prepare_sleep(void) {
     }
 
     bool woke = false;
-    if (sleep_op("load_output_hold", load_output_hold()) && !sleep_cancelled()) {
+    if (sleep_op("load_output_hold", load_output_hold()) &&
+        sleep_op("aux_outputs_hold", aux_outputs_hold()) && !sleep_cancelled()) {
         if (config.sleep_type == SLEEP_TYPE_LIGHT) {
             woke = light_sleep_until(wake_us);
         } else {
@@ -1035,6 +1038,7 @@ bool load_runtime_prepare_sleep(void) {
 
     /* Even a failed hold may already have latched one pin. */
     err = load_output_restore(s_core.load.output_on);
+    if (!sleep_op("aux_outputs_release", aux_outputs_release())) woke = false;
     if (err != ESP_OK) {
         report_restore_failure(emergency_on(err));
         return false;

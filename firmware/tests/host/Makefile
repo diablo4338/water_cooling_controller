@@ -33,7 +33,7 @@ RUNTIME_CONFIG_TARGET := test_runtime_config
 .DEFAULT_GOAL := all
 .PHONY: all test clean
 
-$(BOOT_TARGET) $(INA226_TARGET): ../../src/i2c_bus/shared_i2c_bus.h $(CONTROL_DIR)/pair_button.h
+$(BOOT_TARGET) $(INA226_TARGET): ../../src/i2c_bus/shared_i2c_bus.h $(CONTROL_DIR)/pair_button.h ../../src/ble_protocol/hw/aux_outputs.h
 $(BOOT_TARGET): ../../src/ble_protocol/hw/ntc_conversion.h
 $(BOOT_TARGET) $(INA226_TARGET) $(BUZZER_INIT_TARGET) $(ACTION_EXECUTOR_TARGET): ../../src/ble_protocol/hw/board_config.h
 

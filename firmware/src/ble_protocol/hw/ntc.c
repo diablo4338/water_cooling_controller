@@ -36,6 +36,12 @@ static bool ntc_init(void) {
 }
 
 float ntc_read_celsius(void) {
+    // TEMPORARY MOCK: The NTC circuit is unpopulated. Simulate an open
+    // circuit at J3 (NAN) without enabling Q6 or reading the ADC.
+    // Once populated, set mock_ntc_open = false and rebuild the firmware.
+    const bool mock_ntc_open = true;
+    if (mock_ntc_open) return NAN;
+
     if (!ntc_init()) return NAN;
     int total_mv = 0;
     const int samples = 8;

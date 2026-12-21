@@ -9,7 +9,7 @@ void run_sleep_attempt(void (*attempt)(void), bool fail, unsigned expected_trans
 
 enum scenario {
     NORMAL, BUS_ERROR, EVENT, ABORT, BUTTON, EXPIRED, TIMER_ERROR, HOLD_ERROR,
-    AFTER_HOLD, LIGHT_ERROR, STARTUP, SHUTDOWN, PERIODIC, CHARGING, BLE, BEEP, REED
+    AUX_ERROR, AFTER_HOLD, LIGHT_ERROR, STARTUP, SHUTDOWN, PERIODIC, CHARGING, BLE, BEEP, REED
 };
 static enum scenario test;
 static runtime_sleep_type_t mode;
@@ -82,6 +82,25 @@ esp_err_t esp_sleep_enable_timer_wakeup(uint64_t us) {
     if (timers == 2 && fault == PRESS_BEFORE) held = true;
     return test == TIMER_ERROR ? ESP_FAIL : ESP_OK;
 }
+static unsigned aux_held, idle_levels;
+#define AUX_MASK ((1U << 2) | (1U << 7) | (1U << 8))
+esp_err_t gpio_set_level(gpio_num_t pin, int level) {
+    assert(holds && !aux_held && level == (pin == 2));
+    idle_levels |= 1U << pin;
+    return ESP_OK;
+}
+esp_err_t gpio_hold_en(gpio_num_t pin) {
+    assert(idle_levels == (AUX_MASK & ~(1U << 8)));
+    assert(AUX_MASK & (1U << pin));
+    if (test == AUX_ERROR && pin == 2) return ESP_FAIL;
+    aux_held |= 1U << pin;
+    return ESP_OK;
+}
+esp_err_t gpio_hold_dis(gpio_num_t pin) {
+    assert(AUX_MASK & (1U << pin));
+    aux_held &= ~(1U << pin);
+    return ESP_OK;
+}
 esp_err_t load_output_hold(void) {
     assert(timers == 1 && !holds);
     ++holds;
@@ -106,6 +125,7 @@ esp_err_t esp_sleep_disable_wakeup_source(int source) {
     return ESP_OK;
 }
 esp_err_t esp_light_sleep_start(void) {
+    assert(aux_held == AUX_MASK);
     assert(mode == SLEEP_TYPE_LIGHT && holds && gpio_wake && timers == 2);
     ++entries;
     assert(masked && low);
@@ -113,6 +133,7 @@ esp_err_t esp_light_sleep_start(void) {
     return test == LIGHT_ERROR ? ESP_FAIL : ESP_OK;
 }
 void esp_deep_sleep_start(void) {
+    assert(aux_held == AUX_MASK);
     assert(mode == SLEEP_TYPE_DEEP && holds && !gpio_wake && timers == 1);
     ++entries;
     if (fault != DEEP_RETURN) longjmp(deep_wake, 1);
@@ -121,6 +142,7 @@ void esp_deep_sleep_start(void) {
 static void attempt(void) {
     if (setjmp(deep_wake) == 0) {
         bool woke = load_runtime_prepare_sleep();
+        assert(!aux_held);
         if (extended) {
             assert(woke == (!restore_errors && (fault == SHORT_PRESS || fault == LONG_PRESS)));
             assert(restores == (restore_errors ? 2U : 1U));
@@ -156,6 +178,7 @@ static const buzzer_io_t io = {.lock = noop, .unlock = noop};
 
 static void run(enum scenario scenario, load_fsm_state_t state, bool phase_on) {
     test = scenario;
+    aux_held = idle_levels = 0;
     reads = timers = holds = restores = entries = 0;
     now = 1000000;
     s_core = (runtime_core_t){0};
@@ -239,6 +262,7 @@ void test_runtime_sleep(void) {
         for (restore_errors = 1; restore_errors <= 2; ++restore_errors) {
             run(NORMAL, state, i == 3);
             run(HOLD_ERROR, state, i == 3);
+            run(AUX_ERROR, state, i == 3);
             run(AFTER_HOLD, state, i == 3);
             run(LIGHT_ERROR, state, i == 3);
             fault = TIMER2;
